@@ -31,7 +31,7 @@ Rather than embedding opaque AI generation inside the GUI, ThumbLib acts as the 
 | **Library Root** | A user-registered top-level OS directory watched and indexed by ThumbLib. | Stored in `config.json` & SQLite `roots` table. |
 | **Folder** | Strictly synonymous with an OS filesystem directory inside a Library Root. | Rendered in the left TreeView; paths stored relative to root in DB. |
 | **Asset (Logical)** | A single conceptual thumbnail, which may have one or more format renditions (e.g., `.pcraft` source + `.png` master + `.webp` export). | Identified by a ULID (`asset_id`) and stem-grouped within a folder. |
-| **Rendition** | A concrete image/source file on disk belonging to a Logical Asset (e.g., `ep42.png`, `ep42.webp`, `ep42.psd`). | Tracked with BLAKE3 hash, dimensions, format, and role (`primary`, `source`, `export`). |
+| **Rendition** | A concrete image/source file on disk belonging to a Logical Asset (e.g., `ep42.png`, `ep42.webp`, `ep42.psd`). | Tracked with BLAKE3 hash, dimensions, format, and role (`source`, `master`, `export`) and a separate `is_primary` flag. |
 | **Stack** | An ordered group of distinct visual variants tracked together (e.g., 3 YouTube A/B/C split-test thumbnails or iterative remixes). | Represented by a Stack Sidecar or `stack_id` grouping; displays a designated cover in the grid. |
 | **Tag** | Typed taxonomy label attached to Assets or Stacks. | Three internal namespaces: `user`, `collection`, `state`. |
 | **Collection** | A cross-folder logical grouping (e.g., *"Q4 Rust Series"*, *"High-CTR Templates"*). | Implemented internally as a `collection`-type tag (`collection:<slug>`). |
@@ -70,12 +70,19 @@ When distinct image files in the same folder represent **variants in a stack** (
   "kind": "stack",
   "stack_id": "01K9X2A7Q8M5V3R2T6Y9W1B4C0",
   "title": "EP42 - Why Rust Beats GC",
-  "cover_asset_id": "01K9X2B1...",
+  "cover_asset_id": "01K9X2B1000000000000000000",
   "updated_at": "2026-11-30T01:15:42Z",
   "tags": {
-    "collection": ["rust-deep-dives"],
-    "state": ["testing"],
-    "user": ["face-closeup", "high-contrast"]
+    "collection": [
+      "rust-deep-dives"
+    ],
+    "state": [
+      "testing"
+    ],
+    "user": [
+      "face-closeup",
+      "high-contrast"
+    ]
   },
   "custom_fields": {
     "video_id": "dQw4w9WgXcQ",
@@ -83,7 +90,7 @@ When distinct image files in the same folder represent **variants in a stack** (
   },
   "agent_notes": [
     {
-      "id": "n1",
+      "id": "01K9X2AA000000000000000000",
       "author": "claude-thumb-skill",
       "created_at": "2026-11-30T00:50:00Z",
       "body": "Generated 3 framing variants; Variant B shifts subject left for title legibility."
@@ -91,30 +98,73 @@ When distinct image files in the same folder represent **variants in a stack** (
   ],
   "members": [
     {
-      "asset_id": "01K9X2B1...",
+      "asset_id": "01K9X2B1000000000000000000",
       "variant_label": "A - Red Arrow",
       "order": 0,
       "parent_asset_id": null,
       "state_override": "testing",
-      "custom_fields_override": { "ctr_percent": 6.4 },
+      "custom_fields_override": {
+        "ctr_percent": 6.4
+      },
       "renditions": [
-        { "filename": "ep42_varA.pcraft", "role": "source", "blake3": "..." },
-        { "filename": "ep42_varA.png", "role": "primary", "width": 1280, "height": 720, "blake3": "..." },
-        { "filename": "ep42_varA.webp", "role": "export", "width": 1280, "height": 720, "blake3": "..." }
+        {
+          "filename": "ep42_varA.pcraft",
+          "role": "source",
+          "blake3": "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+          "format": "pcraft",
+          "is_primary": false,
+          "bytes": 1122400
+        },
+        {
+          "filename": "ep42_varA.png",
+          "role": "master",
+          "width": 1280,
+          "height": 720,
+          "blake3": "6666666666666666666666666666666666666666666666666666666666666666",
+          "format": "png",
+          "is_primary": true,
+          "bytes": 174208
+        },
+        {
+          "filename": "ep42_varA.webp",
+          "role": "export",
+          "width": 1280,
+          "height": 720,
+          "blake3": "7777777777777777777777777777777777777777777777777777777777777777",
+          "format": "webp",
+          "is_primary": false,
+          "bytes": 32176
+        }
       ]
     },
     {
-      "asset_id": "01K9X2B9...",
+      "asset_id": "01K9X2B9000000000000000000",
       "variant_label": "B - Clean Text",
       "order": 1,
-      "parent_asset_id": "01K9X2B1...",
+      "parent_asset_id": "01K9X2B1000000000000000000",
       "renditions": [
-        { "filename": "ep42_varB.png", "role": "primary", "width": 1280, "height": 720, "blake3": "..." }
+        {
+          "filename": "ep42_varB.png",
+          "role": "master",
+          "width": 1280,
+          "height": 720,
+          "blake3": "8888888888888888888888888888888888888888888888888888888888888888",
+          "format": "png",
+          "is_primary": true,
+          "bytes": 174208
+        }
+      ],
+      "agent_notes": [
+        {
+          "id": "01K9X2AD000000000000000000",
+          "author": "studio",
+          "created_at": "2026-11-30T01:01:00Z",
+          "body": "Keep room for the title."
+        }
       ]
     }
   ]
 }
-
 ```
 
 ### 3.2 Portability Rules
@@ -153,7 +203,7 @@ When distinct image files in the same folder represent **variants in a stack** (
 
 
 
-* **Disaster Recovery:** A `Rebuild Database from Sidecars` command (UI + `tl db rebuild`) scans all registered roots, parses every `*.tl.json` / `*.tlstack.json`, and reconstructs `thumblib.sqlite` cleanly—essential if a drive is remounted or the local DB is lost.
+* **Disaster Recovery:** A `Rebuild Database from Sidecars` command (UI + `tl db rebuild-from-sidecars`) scans all registered roots, parses every `*.tl.json` / `*.tlstack.json`, and reconstructs `thumblib.sqlite` cleanly—essential if a drive is remounted or the local DB is lost.
 
 ### 3.5 Folder Import & Legacy Sidecar Ingestion (`.xmp`, EXIF/IPTC)
 

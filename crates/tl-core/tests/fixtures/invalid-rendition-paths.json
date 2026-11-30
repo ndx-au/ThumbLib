@@ -1,0 +1,20 @@
+[
+  "/tmp/a.png",
+  "C:\\a.png",
+  "C:/a.png",
+  "\\\\server\\share\\a.png",
+  "//server/share/a.png",
+  "C:a.png",
+  "sub\\a.png",
+  "../escape.png",
+  "a/../b.png",
+  "",
+  "a//b.png",
+  "./a.png",
+  "a.png\u0000",
+  "a\nb.png",
+  "sub/NUL.png",
+  "sub/COM¹.png",
+  "a.png.",
+  "a.png:alternate"
+]

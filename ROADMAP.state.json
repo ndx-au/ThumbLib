@@ -4,7 +4,7 @@
   "default_branch": "main",
   "roadmap_path": "ROADMAP.md",
   "roadmap_sha256": "51086ddf6457b97d111b0a377bf8fd142176a01e37584202e185f271919683a2",
-  "reconciled_at_utc": "2026-11-30T02:12:32Z",
+  "reconciled_at_utc": "2026-11-30T02:17:02Z",
   "fetch_complete": true,
   "anomalies": {
     "missing_mappings": [],
@@ -57,11 +57,13 @@
           "assigned_gates": [
             "Exit Gate 3"
           ],
-          "observed_state": "OPEN",
-          "state_reason": null,
-          "updated_at": "2026-11-30T01:49:17Z",
-          "comment_count": 0,
-          "evidence_links": [],
+          "observed_state": "CLOSED",
+          "state_reason": "COMPLETED",
+          "updated_at": "2026-11-30T02:16:53Z",
+          "comment_count": 1,
+          "evidence_links": [
+            "https://github.com/ndx-au/ThumbLib/issues/2#issuecomment-7266866438"
+          ],
           "blocking_evidence_links": [],
           "flags": []
         },
@@ -127,7 +129,7 @@
           "flags": []
         }
       ],
-      "earliest_eligible_slice": "P00-S02",
+      "earliest_eligible_slice": "P00-S03",
       "phase_exit_evidence_links": []
     },
     {
