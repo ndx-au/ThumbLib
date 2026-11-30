@@ -1,0 +1,13 @@
+name: CI runner check
+on: workflow_dispatch
+
+permissions: {}
+
+jobs:
+  check-runner:
+    runs-on:
+      group: linux-ci
+      labels: ndx-linux
+    steps:
+      - name: Show assigned runner
+        run: echo "Running on $RUNNER_NAME ($RUNNER_OS/$RUNNER_ARCH)"
