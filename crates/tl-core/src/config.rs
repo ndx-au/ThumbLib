@@ -12,6 +12,8 @@ use craft_settings::{DiskFiles, Settings, SettingsFiles};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::domain::{CustomFieldDef, CustomFieldType};
+
 pub use craft_settings::store::MAX_CONFIG_BYTES;
 pub use paths::{AppPaths, CONFIG_DIR_ENV};
 
@@ -237,6 +239,69 @@ impl AppConfig {
             return Err(ConfigError::UnsupportedVersion(self.schema_version));
         }
         Ok(())
+    }
+
+    /// Parse structured custom field definitions from `config.json`.
+    pub fn parsed_custom_field_defs(&self) -> Vec<CustomFieldDef> {
+        let mut defs = Vec::new();
+        for (idx, (key, value)) in self.custom_field_defs.iter().enumerate() {
+            if let Ok(mut def) = serde_json::from_value::<CustomFieldDef>(value.clone()) {
+                if def.key.is_empty() {
+                    def.key = key.clone();
+                }
+                defs.push(def);
+                continue;
+            }
+            let field_type_str = value
+                .get("field_type")
+                .or_else(|| value.get("type"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("text");
+            let field_type = field_type_str.parse().unwrap_or(CustomFieldType::Text);
+            let label = value
+                .get("label")
+                .and_then(|v| v.as_str())
+                .unwrap_or(key)
+                .to_owned();
+            let options = value
+                .get("options")
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|item| item.as_str().map(ToOwned::to_owned))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let sort_order = value
+                .get("sort_order")
+                .and_then(|v| v.as_i64())
+                .and_then(|v| i32::try_from(v).ok())
+                .unwrap_or(i32::try_from(idx).unwrap_or(0));
+            defs.push(CustomFieldDef {
+                key: key.clone(),
+                label,
+                field_type,
+                options,
+                sort_order,
+            });
+        }
+        defs
+    }
+
+    pub fn upsert_custom_field_def(&mut self, def: &CustomFieldDef) {
+        if let Ok(val) = serde_json::to_value(def) {
+            self.custom_field_defs.insert(def.key.clone(), val);
+        }
+    }
+
+    pub fn add_watch_root(&mut self, abs_path: &Path) {
+        if !self.watch_roots.iter().any(|existing| existing == abs_path) {
+            self.watch_roots.push(abs_path.to_path_buf());
+        }
+    }
+
+    pub fn remove_watch_root(&mut self, abs_path: &Path) {
+        self.watch_roots.retain(|existing| existing != abs_path);
     }
 }
 

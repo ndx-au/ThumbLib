@@ -1,4 +1,6 @@
+use std::fmt;
 use std::num::NonZeroU32;
+use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
@@ -7,6 +9,18 @@ use super::RelFilePath;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct ContentHash(blake3::Hash);
+
+impl ContentHash {
+    pub fn as_hex(&self) -> String {
+        self.0.to_hex().to_string()
+    }
+}
+
+impl fmt::Display for ContentHash {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.0.to_hex().as_str())
+    }
+}
 
 impl From<blake3::Hash> for ContentHash {
     fn from(value: blake3::Hash) -> Self {
@@ -74,6 +88,48 @@ impl RenditionFormat {
         })
     }
 
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Png => "png",
+            Self::Webp => "webp",
+            Self::Jpg => "jpg",
+            Self::Avif => "avif",
+            Self::Jxl => "jxl",
+            Self::Heif => "heif",
+            Self::Svg => "svg",
+            Self::Svgz => "svgz",
+            Self::Gif => "gif",
+            Self::Bmp => "bmp",
+            Self::Tiff => "tiff",
+            Self::Tga => "tga",
+            Self::Ico => "ico",
+            Self::Pcraft => "pcraft",
+            Self::Psd => "psd",
+            Self::Kra => "kra",
+            Self::Af => "af",
+        }
+    }
+
+    pub const fn is_layered_source(self) -> bool {
+        matches!(self, Self::Pcraft | Self::Psd | Self::Kra | Self::Af)
+    }
+
+    pub fn default_role(self) -> RenditionRole {
+        match self {
+            Self::Pcraft | Self::Psd | Self::Kra | Self::Af => RenditionRole::Source,
+            Self::Png | Self::Tiff | Self::Bmp | Self::Tga | Self::Svg | Self::Svgz => {
+                RenditionRole::Master
+            }
+            Self::Webp
+            | Self::Jpg
+            | Self::Avif
+            | Self::Jxl
+            | Self::Heif
+            | Self::Gif
+            | Self::Ico => RenditionRole::Export,
+        }
+    }
+
     fn primary_priority(self) -> u8 {
         match self {
             Self::Png => 0,
@@ -100,6 +156,37 @@ pub enum RenditionRole {
     Source,
     Master,
     Export,
+}
+
+impl RenditionRole {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Source => "source",
+            Self::Master => "master",
+            Self::Export => "export",
+        }
+    }
+}
+
+impl FromStr for RenditionRole {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        match text.to_ascii_lowercase().as_str() {
+            "source" => Ok(Self::Source),
+            "master" => Ok(Self::Master),
+            "export" => Ok(Self::Export),
+            _ => Err(format!("invalid rendition role {text:?}")),
+        }
+    }
+}
+
+impl FromStr for RenditionFormat {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        Self::from_extension(text).ok_or_else(|| format!("invalid rendition format {text:?}"))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

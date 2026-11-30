@@ -23,6 +23,18 @@ macro_rules! domain_id {
         #[serde(transparent)]
         pub struct $name(Ulid);
 
+        impl $name {
+            pub fn new() -> Self {
+                Self(Ulid::new())
+            }
+        }
+
+        impl Default for $name {
+            fn default() -> Self {
+                Self::new()
+            }
+        }
+
         impl From<Ulid> for $name {
             fn from(value: Ulid) -> Self {
                 Self(value)
@@ -64,6 +76,9 @@ domain_id!(AssetId);
 domain_id!(StackId);
 domain_id!(RootId);
 domain_id!(NoteId);
+domain_id!(FolderId);
+domain_id!(TagId);
+domain_id!(RenditionId);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LibraryRoot {
@@ -75,7 +90,7 @@ pub struct LibraryRoot {
 
 #[derive(Debug, thiserror::Error)]
 #[error("library root must be an absolute OS directory: {0}")]
-pub struct InvalidRootPath(PathBuf);
+pub struct InvalidRootPath(pub PathBuf);
 
 impl LibraryRoot {
     pub fn new(
@@ -157,12 +172,45 @@ pub struct StackMember {
     pub renditions: Vec<Rendition>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TagNamespace {
     User,
     Collection,
     State,
+}
+
+impl TagNamespace {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::Collection => "collection",
+            Self::State => "state",
+        }
+    }
+}
+
+impl fmt::Display for TagNamespace {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("invalid tag namespace {0:?}; expected one of user, collection, state")]
+pub struct InvalidTagNamespace(pub String);
+
+impl FromStr for TagNamespace {
+    type Err = InvalidTagNamespace;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        match text.to_ascii_lowercase().as_str() {
+            "user" => Ok(Self::User),
+            "collection" => Ok(Self::Collection),
+            "state" => Ok(Self::State),
+            _ => Err(InvalidTagNamespace(text.to_owned())),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -204,6 +252,148 @@ pub enum CustomFieldType {
     SingleSelect,
     Date,
     Url,
+}
+
+impl CustomFieldType {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Text => "text",
+            Self::MultilineText => "multiline_text",
+            Self::Number => "number",
+            Self::Boolean => "boolean",
+            Self::SingleSelect => "single_select",
+            Self::Date => "date",
+            Self::Url => "url",
+        }
+    }
+}
+
+impl fmt::Display for CustomFieldType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "invalid custom field type {0:?}; expected one of text, multiline_text, number, boolean, single_select, date, url"
+)]
+pub struct InvalidCustomFieldType(pub String);
+
+impl FromStr for CustomFieldType {
+    type Err = InvalidCustomFieldType;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        match text.to_ascii_lowercase().as_str() {
+            "text" => Ok(Self::Text),
+            "multiline_text" => Ok(Self::MultilineText),
+            "number" => Ok(Self::Number),
+            "boolean" => Ok(Self::Boolean),
+            "single_select" => Ok(Self::SingleSelect),
+            "date" => Ok(Self::Date),
+            "url" => Ok(Self::Url),
+            _ => Err(InvalidCustomFieldType(text.to_owned())),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("invalid value for custom field {key:?} ({expected}): {reason}")]
+pub struct InvalidCustomFieldValue {
+    pub key: String,
+    pub expected: CustomFieldType,
+    pub reason: String,
+}
+
+impl CustomFieldDef {
+    pub fn validate_value(&self, value: &CustomFieldValue) -> Result<(), InvalidCustomFieldValue> {
+        let err = |reason: String| InvalidCustomFieldValue {
+            key: self.key.clone(),
+            expected: self.field_type,
+            reason,
+        };
+        match (self.field_type, value) {
+            (CustomFieldType::Text | CustomFieldType::MultilineText, CustomFieldValue::Text(_)) => {
+                Ok(())
+            }
+            (CustomFieldType::Number, CustomFieldValue::Number(n)) => {
+                if n.as_f64().is_some_and(f64::is_finite) {
+                    Ok(())
+                } else {
+                    Err(err("number must be finite".to_owned()))
+                }
+            }
+            (CustomFieldType::Boolean, CustomFieldValue::Boolean(_)) => Ok(()),
+            (CustomFieldType::SingleSelect, CustomFieldValue::Text(s)) => {
+                if self.options.is_empty() || self.options.iter().any(|opt| opt == s) {
+                    Ok(())
+                } else {
+                    Err(err(format!(
+                        "value {s:?} is not in allowed options {:?}",
+                        self.options
+                    )))
+                }
+            }
+            (CustomFieldType::Date, CustomFieldValue::Text(s)) => {
+                if chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").is_ok() {
+                    Ok(())
+                } else {
+                    Err(err(format!("expected YYYY-MM-DD date, got {s:?}")))
+                }
+            }
+            (CustomFieldType::Url, CustomFieldValue::Text(s)) => {
+                if (s.starts_with("http://") || s.starts_with("https://")) && s.len() > 8 {
+                    Ok(())
+                } else {
+                    Err(err(format!("expected http:// or https:// URL, got {s:?}")))
+                }
+            }
+            (_, other) => Err(err(format!(
+                "type mismatch for value {other:?} (expected {})",
+                self.field_type
+            ))),
+        }
+    }
+
+    pub fn parse_str_value(&self, raw: &str) -> Result<CustomFieldValue, InvalidCustomFieldValue> {
+        let err = |reason: String| InvalidCustomFieldValue {
+            key: self.key.clone(),
+            expected: self.field_type,
+            reason,
+        };
+        let value = match self.field_type {
+            CustomFieldType::Text
+            | CustomFieldType::MultilineText
+            | CustomFieldType::SingleSelect
+            | CustomFieldType::Date
+            | CustomFieldType::Url => CustomFieldValue::Text(raw.to_owned()),
+            CustomFieldType::Number => {
+                let parsed: f64 = raw
+                    .parse()
+                    .map_err(|_| err(format!("expected a finite number, got {raw:?}")))?;
+                if !parsed.is_finite() {
+                    return Err(err(format!("expected a finite number, got {raw:?}")));
+                }
+                let num = if raw.contains('.') || raw.contains('e') || raw.contains('E') {
+                    serde_json::Number::from_f64(parsed)
+                        .ok_or_else(|| err(format!("non-representable number {raw:?}")))?
+                } else if let Ok(i) = raw.parse::<i64>() {
+                    serde_json::Number::from(i)
+                } else {
+                    serde_json::Number::from_f64(parsed)
+                        .ok_or_else(|| err(format!("non-representable number {raw:?}")))?
+                };
+                CustomFieldValue::Number(num)
+            }
+            CustomFieldType::Boolean => match raw.to_ascii_lowercase().as_str() {
+                "true" | "1" | "yes" => CustomFieldValue::Boolean(true),
+                "false" | "0" | "no" => CustomFieldValue::Boolean(false),
+                _ => return Err(err(format!("expected boolean (true/false), got {raw:?}"))),
+            },
+        };
+        self.validate_value(&value)?;
+        Ok(value)
+    }
 }
 
 /// The JSON representation stays scalar. Definitions distinguish the string-backed field kinds.

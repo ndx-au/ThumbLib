@@ -21,6 +21,7 @@ craft-ui = { git = "https://github.com/storytold/craft-libs", rev = "f9371995bc5
 eframe = { version = "0.37", default-features = false, features = ["default_fonts", "wayland", "wgpu", "x11"] }
 egui = { version = "0.37", default-features = false }
 egui_ltreeview = "=0.10.0"
+rusqlite = { version = "0.37", features = ["bundled", "backup"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"
