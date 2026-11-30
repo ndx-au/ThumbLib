@@ -155,6 +155,15 @@ struct Args {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Launch the ThumbLib desktop studio GUI (`thumblib`).
+    Gui {
+        /// Optional folder or asset path to focus on startup.
+        #[arg(long)]
+        open: Option<PathBuf>,
+        /// Pass through additional flags directly to `thumblib` (e.g. `-- --print-paths`).
+        #[arg(last = true)]
+        extra_args: Vec<String>,
+    },
     /// Inspect ThumbLib configuration.
     Config {
         #[command(subcommand)]
@@ -423,7 +432,64 @@ fn main() -> ExitCode {
         Some(Command::Field { command }) => run_field(args.config_dir, command, json, fields),
         Some(Command::Note { command }) => run_note(args.config_dir, command, json, fields),
         Some(Command::Stack { command }) => run_stack(args.config_dir, command, json, fields),
+        Some(Command::Gui { open, extra_args }) => {
+            run_gui(args.config_dir, open, &extra_args, json)
+        }
         Some(Command::Db { command }) => run_db(args.config_dir, command, json, fields),
+    }
+}
+
+fn resolve_gui_binary() -> PathBuf {
+    if let Ok(explicit) = std::env::var("THUMBLIB_GUI_BIN")
+        && !explicit.trim().is_empty()
+    {
+        return PathBuf::from(explicit);
+    }
+    let bin_name = if cfg!(windows) {
+        "thumblib.exe"
+    } else {
+        "thumblib"
+    };
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        let sibling = dir.join(bin_name);
+        if sibling.is_file() {
+            return sibling;
+        }
+    }
+    PathBuf::from(bin_name)
+}
+
+fn run_gui(
+    config_dir: Option<PathBuf>,
+    open: Option<PathBuf>,
+    extra_args: &[String],
+    json: bool,
+) -> ExitCode {
+    if let Err(error) = config_paths(config_dir.clone()) {
+        return report_error(json, error.code(), &error);
+    }
+    let gui_bin = resolve_gui_binary();
+    let mut cmd = std::process::Command::new(&gui_bin);
+    if let Some(dir) = config_dir {
+        cmd.arg("--config-dir").arg(dir);
+    }
+    if let Some(path) = open {
+        cmd.arg("--open").arg(path);
+    }
+    cmd.args(extra_args);
+    match cmd.status() {
+        Ok(status) if status.success() => ExitCode::SUCCESS,
+        Ok(status) => {
+            let code = status.code().unwrap_or(1);
+            let msg = format!("thumblib exited with status {code}");
+            report_error(json, "gui_launch_failed", &msg)
+        }
+        Err(error) => {
+            let msg = format!("failed to launch GUI binary {}: {error}", gui_bin.display());
+            report_error(json, "gui_launch_failed", &msg)
+        }
     }
 }
 

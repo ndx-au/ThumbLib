@@ -15,12 +15,19 @@ path = "src/main.rs"
 
 [dependencies]
 clap.workspace = true
+craft-dialogs.workspace = true
 craft-keymap.workspace = true
-craft-platform.workspace = true
+craft-platform = { workspace = true, features = ["appearance"] }
 craft-quit.workspace = true
 craft-settings.workspace = true
 craft-ui.workspace = true
 eframe.workspace = true
 egui.workspace = true
 egui_ltreeview.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
 tl-core.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

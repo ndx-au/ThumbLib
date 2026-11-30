@@ -164,11 +164,114 @@ impl Default for CacheSettings {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub const DEFAULT_GALLERY_TILE_SIZE: u16 = 220;
+pub const MIN_GALLERY_TILE_SIZE: u16 = 120;
+pub const MAX_GALLERY_TILE_SIZE: u16 = 380;
+pub const DEFAULT_SIDEBAR_WIDTH: u16 = 260;
+pub const DEFAULT_INSPECTOR_WIDTH: u16 = 320;
+pub const DEFAULT_YOUTUBE_MAX_BYTES: u64 = 2_000_000;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UiPreferences {
     pub theme: ThemePreference,
     pub gallery_tile_size: Option<u16>,
+    pub sidebar_open: bool,
+    pub sidebar_width: u16,
+    pub inspector_open: bool,
+    pub inspector_width: u16,
+    pub sort_order: SortOrder,
+    pub include_subfolders: bool,
+    pub copy_path_modifier: CopyPathModifier,
+    pub shell_quote_copied_paths: bool,
+    pub show_stack_badge: bool,
+    pub show_state_pill: bool,
+    pub show_rendition_pill: bool,
+    pub show_size_warning: bool,
+    pub youtube_max_bytes: u64,
+}
+
+impl Default for UiPreferences {
+    fn default() -> Self {
+        Self {
+            theme: ThemePreference::default(),
+            gallery_tile_size: None,
+            sidebar_open: true,
+            sidebar_width: DEFAULT_SIDEBAR_WIDTH,
+            inspector_open: true,
+            inspector_width: DEFAULT_INSPECTOR_WIDTH,
+            sort_order: SortOrder::default(),
+            include_subfolders: true,
+            copy_path_modifier: CopyPathModifier::default(),
+            shell_quote_copied_paths: false,
+            show_stack_badge: true,
+            show_state_pill: true,
+            show_rendition_pill: true,
+            show_size_warning: true,
+            youtube_max_bytes: DEFAULT_YOUTUBE_MAX_BYTES,
+        }
+    }
+}
+
+impl UiPreferences {
+    /// Effective tile size in logical pixels, clamped to valid grid bounds.
+    pub fn effective_tile_size(&self) -> u16 {
+        self.gallery_tile_size
+            .unwrap_or(DEFAULT_GALLERY_TILE_SIZE)
+            .clamp(MIN_GALLERY_TILE_SIZE, MAX_GALLERY_TILE_SIZE)
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SortOrder {
+    #[default]
+    UpdatedDesc,
+    UpdatedAsc,
+    NameAsc,
+    NameDesc,
+    FolderAsc,
+}
+
+impl SortOrder {
+    pub const ALL: [Self; 5] = [
+        Self::UpdatedDesc,
+        Self::UpdatedAsc,
+        Self::NameAsc,
+        Self::NameDesc,
+        Self::FolderAsc,
+    ];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::UpdatedDesc => "Recently Updated",
+            Self::UpdatedAsc => "Oldest Updated",
+            Self::NameAsc => "Name (A–Z)",
+            Self::NameDesc => "Name (Z–A)",
+            Self::FolderAsc => "Folder Path",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CopyPathModifier {
+    #[default]
+    AltClick,
+    CtrlShiftClick,
+    SuperClick,
+}
+
+impl CopyPathModifier {
+    pub const ALL: [Self; 3] = [Self::AltClick, Self::CtrlShiftClick, Self::SuperClick];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::AltClick => "Alt+Click",
+            Self::CtrlShiftClick => "Ctrl+Shift+Click",
+            Self::SuperClick => "Super+Click",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -450,6 +553,7 @@ mod tests {
         config.ui = UiPreferences {
             theme: ThemePreference::Dark,
             gallery_tile_size: Some(192),
+            ..UiPreferences::default()
         };
         config.keybindings.insert(
             "copy-path".into(),
