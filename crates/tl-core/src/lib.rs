@@ -8,3 +8,7 @@
 pub mod config;
 pub mod domain;
 pub mod sidecar;
+
+pub fn ci_lint_control(value: Option<u8>) -> u8 {
+    value.unwrap()
+}
