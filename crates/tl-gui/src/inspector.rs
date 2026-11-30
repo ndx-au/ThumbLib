@@ -349,6 +349,29 @@ pub fn show_inspector_contents(
                 .color(Color32::from_rgb(96, 165, 250)),
         );
         ui.separator();
+    } else if let Some(&asset_id) = state.inspector_snapshot.selected_ids.first() {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("Quick Ops:").strong());
+            if ui.button("Resize").clicked() {
+                commands.push(StudioCommand::OpenQuickOp {
+                    asset_id,
+                    kind: crate::ops_ui::QuickOpKind::Resize,
+                });
+            }
+            if ui.button("Crop").clicked() {
+                commands.push(StudioCommand::OpenQuickOp {
+                    asset_id,
+                    kind: crate::ops_ui::QuickOpKind::Crop,
+                });
+            }
+            if ui.button("Convert").clicked() {
+                commands.push(StudioCommand::OpenQuickOp {
+                    asset_id,
+                    kind: crate::ops_ui::QuickOpKind::Convert,
+                });
+            }
+        });
+        ui.separator();
     }
 
     ScrollArea::vertical()

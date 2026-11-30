@@ -11,6 +11,7 @@ use tl_core::config::{
     UiPreferences,
 };
 use tl_core::domain::{AssetId, CustomFieldDef, NoteId, RootId, TagNamespace};
+use tl_core::ops::{ConvertRequest, CropRequest, ResizeRequest};
 use tl_core::storage::{AssetQuery, AssetQueryHit, RootRecord, TagMatchMode, TaxonomyCount};
 
 use crate::bridge::{EngineBridge, ShadowFlushOutcome, StudioSnapshot, SyncStatus};
@@ -51,7 +52,7 @@ pub enum CloseTarget {
 }
 
 /// Pure-data commands emitted by UI widgets or keyboard shortcuts and applied to [`StudioState`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum StudioCommand {
     ReloadLibrary,
     SetSearchQuery(String),
@@ -158,6 +159,24 @@ pub enum StudioCommand {
         raw_value: String,
     },
     InspectorDefineCustomField(CustomFieldDef),
+    // Quick Ops (Resize, Crop, Convert)
+    OpenQuickOp {
+        asset_id: AssetId,
+        kind: crate::ops_ui::QuickOpKind,
+    },
+    CloseQuickOp,
+    ExecuteResizeOp {
+        asset_id: AssetId,
+        request: ResizeRequest,
+    },
+    ExecuteCropOp {
+        asset_id: AssetId,
+        request: CropRequest,
+    },
+    ExecuteConvertOp {
+        asset_id: AssetId,
+        request: ConvertRequest,
+    },
     // Notifications & shutdown
     PushToast {
         message: String,
@@ -198,6 +217,7 @@ pub struct StudioState {
     pub virtualization_enabled: bool,
     pub programmatic_scroll_y: Option<f32>,
     pub lightbox: Option<LightboxState>,
+    pub quick_op_modal: Option<crate::ops_ui::QuickOpModal>,
     pub inspector_snapshot: InspectorSnapshot,
     pub inspector_drafts: InspectorDrafts,
     pub preferences_open: bool,
@@ -252,6 +272,7 @@ impl StudioState {
             virtualization_enabled: true,
             programmatic_scroll_y: None,
             lightbox: None,
+            quick_op_modal: None,
             inspector_snapshot: InspectorSnapshot::default(),
             inspector_drafts: InspectorDrafts::default(),
             preferences_open: false,
@@ -1083,6 +1104,96 @@ impl StudioState {
                         }
                     }
                     Err(err) => self.set_error(format!("Define custom field failed: {err}")),
+                }
+            }
+            StudioCommand::OpenQuickOp { asset_id, kind } => {
+                match bridge.db().get_asset_detail(asset_id, false, false) {
+                    Ok(detail) => {
+                        let primary = detail
+                            .renditions
+                            .iter()
+                            .find(|r| r.is_primary)
+                            .or_else(|| detail.renditions.first());
+                        let (w, h) = primary
+                            .and_then(|r| Some((r.width?.get(), r.height?.get())))
+                            .or_else(|| {
+                                tl_core::preview::decode_bounded_rgba(&detail.primary_path, None)
+                                    .ok()
+                                    .map(|d| (d.width, d.height))
+                            })
+                            .unwrap_or((1280, 720));
+                        let label = detail.title.unwrap_or(detail.stem);
+                        self.quick_op_modal = Some(crate::ops_ui::QuickOpModal::new(
+                            asset_id, label, kind, w, h,
+                        ));
+                    }
+                    Err(err) => {
+                        self.set_error(format!("Failed to open Quick Ops: {err}"));
+                    }
+                }
+            }
+            StudioCommand::CloseQuickOp => {
+                self.quick_op_modal = None;
+            }
+            StudioCommand::ExecuteResizeOp { asset_id, request } => {
+                match bridge.run_resize_op(asset_id, &request) {
+                    Ok(res) => {
+                        self.previews.invalidate_path(&res.output_path);
+                        self.quick_op_modal = None;
+                        self.sync_status = SyncStatus::Dirty;
+                        let _ = self.reload_from_bridge(bridge);
+                        self.push_toast(
+                            format!(
+                                "Resized to {}×{} ({} bytes)",
+                                res.width, res.height, res.output_bytes
+                            ),
+                            ToastLevel::Success,
+                        );
+                    }
+                    Err(err) => {
+                        self.set_error(format!("Resize failed: {err}"));
+                    }
+                }
+            }
+            StudioCommand::ExecuteCropOp { asset_id, request } => {
+                match bridge.run_crop_op(asset_id, &request) {
+                    Ok(res) => {
+                        self.previews.invalidate_path(&res.output_path);
+                        self.quick_op_modal = None;
+                        self.sync_status = SyncStatus::Dirty;
+                        let _ = self.reload_from_bridge(bridge);
+                        self.push_toast(
+                            format!(
+                                "Cropped to {}×{} ({} bytes)",
+                                res.width, res.height, res.output_bytes
+                            ),
+                            ToastLevel::Success,
+                        );
+                    }
+                    Err(err) => {
+                        self.set_error(format!("Crop failed: {err}"));
+                    }
+                }
+            }
+            StudioCommand::ExecuteConvertOp { asset_id, request } => {
+                match bridge.run_convert_op(asset_id, &request) {
+                    Ok(res) => {
+                        self.previews.invalidate_path(&res.output_path);
+                        self.quick_op_modal = None;
+                        self.sync_status = SyncStatus::Dirty;
+                        let _ = self.reload_from_bridge(bridge);
+                        self.push_toast(
+                            format!(
+                                "Converted to {} ({} bytes)",
+                                res.format.extension().to_ascii_uppercase(),
+                                res.output_bytes
+                            ),
+                            ToastLevel::Success,
+                        );
+                    }
+                    Err(err) => {
+                        self.set_error(format!("Convert failed: {err}"));
+                    }
                 }
             }
             StudioCommand::PushToast { message, level } => {

@@ -43,6 +43,7 @@ impl StudioShell {
         // When the full-screen Lightbox is open, render it full-screen and bypass gallery panels.
         if state.lightbox.is_some() {
             crate::lightbox::show_lightbox_overlay(ui, state, bridge, &mut commands);
+            crate::ops_ui::show_quick_op_modal(&ctx, state, &mut commands);
             Self::show_toasts(&ctx, state);
             for cmd in commands {
                 state.apply_command(cmd, bridge);
@@ -65,6 +66,7 @@ impl StudioShell {
         Self::show_right_inspector(ui, state, &mut commands);
         Self::show_center_slot(ui, state, &mut commands);
         Self::show_preferences_window(&ctx, state, &mut commands);
+        crate::ops_ui::show_quick_op_modal(&ctx, state, &mut commands);
         Self::show_toasts(&ctx, state);
 
         for cmd in commands {

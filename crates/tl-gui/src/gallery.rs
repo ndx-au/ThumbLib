@@ -421,10 +421,29 @@ fn render_asset_card(
         });
         ui.separator();
         ui.add_enabled(false, egui::Button::new("Edit in PhotoCraft (P03)"));
-        ui.add_enabled(
-            false,
-            egui::Button::new("Quick Ops: Resize / Crop / Convert (P03)"),
-        );
+        ui.menu_button("Quick Ops", |ui| {
+            if ui.button("Resize...").clicked() {
+                commands.push(StudioCommand::OpenQuickOp {
+                    asset_id,
+                    kind: crate::ops_ui::QuickOpKind::Resize,
+                });
+                ui.close();
+            }
+            if ui.button("Crop...").clicked() {
+                commands.push(StudioCommand::OpenQuickOp {
+                    asset_id,
+                    kind: crate::ops_ui::QuickOpKind::Crop,
+                });
+                ui.close();
+            }
+            if ui.button("Convert...").clicked() {
+                commands.push(StudioCommand::OpenQuickOp {
+                    asset_id,
+                    kind: crate::ops_ui::QuickOpKind::Convert,
+                });
+                ui.close();
+            }
+        });
         ui.separator();
         if ui.button("Reveal in OS File Manager").clicked() {
             commands.push(StudioCommand::RevealPath(primary_path.clone()));

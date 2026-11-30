@@ -483,7 +483,53 @@ pub fn show_lightbox_overlay(
                     Color32::from_gray(240),
                 );
 
-                // Close button in top-right corner of the lightbox.
+                // Quick Ops + Close action bar in top-right corner of the lightbox.
+                let resize_rect = Rect::from_min_size(
+                    Pos2::new(viewport.max.x - 284.0, viewport.min.y + 12.0),
+                    vec2(58.0, 26.0),
+                );
+                if ui
+                    .put(
+                        resize_rect,
+                        egui::Button::new(RichText::new("Resize").small()),
+                    )
+                    .clicked()
+                {
+                    commands.push(StudioCommand::OpenQuickOp {
+                        asset_id,
+                        kind: crate::ops_ui::QuickOpKind::Resize,
+                    });
+                }
+                let crop_rect = Rect::from_min_size(
+                    Pos2::new(viewport.max.x - 220.0, viewport.min.y + 12.0),
+                    vec2(52.0, 26.0),
+                );
+                if ui
+                    .put(crop_rect, egui::Button::new(RichText::new("Crop").small()))
+                    .clicked()
+                {
+                    commands.push(StudioCommand::OpenQuickOp {
+                        asset_id,
+                        kind: crate::ops_ui::QuickOpKind::Crop,
+                    });
+                }
+                let convert_rect = Rect::from_min_size(
+                    Pos2::new(viewport.max.x - 162.0, viewport.min.y + 12.0),
+                    vec2(68.0, 26.0),
+                );
+                if ui
+                    .put(
+                        convert_rect,
+                        egui::Button::new(RichText::new("Convert").small()),
+                    )
+                    .clicked()
+                {
+                    commands.push(StudioCommand::OpenQuickOp {
+                        asset_id,
+                        kind: crate::ops_ui::QuickOpKind::Convert,
+                    });
+                }
+
                 let close_rect = Rect::from_min_size(
                     Pos2::new(viewport.max.x - 86.0, viewport.min.y + 12.0),
                     vec2(70.0, 26.0),

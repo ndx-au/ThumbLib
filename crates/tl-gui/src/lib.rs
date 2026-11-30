@@ -13,6 +13,7 @@ pub mod gallery;
 pub mod inspector;
 pub mod keymap;
 pub mod lightbox;
+pub mod ops_ui;
 pub mod platform;
 pub mod preview;
 pub mod shell;
@@ -32,6 +33,9 @@ pub use inspector::{
 pub use keymap::{StudioAction, StudioKeymap};
 pub use lightbox::{
     LightboxCamera, LightboxState, MAX_LIGHTBOX_ZOOM, MIN_LIGHTBOX_ZOOM, PIXEL_GRID_ZOOM_THRESHOLD,
+};
+pub use ops_ui::{
+    ConvertDraft, CropAspectPreset, CropDraft, QuickOpKind, QuickOpModal, ResizeDraft,
 };
 pub use platform::{DialogContinuation, FolderPicker, resolve_visuals, reveal_in_file_manager};
 pub use preview::{

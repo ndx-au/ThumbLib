@@ -263,7 +263,7 @@ pub enum OutputMode {
     Overwrite { use_trash: bool },
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ResizeRequest {
     pub width: Option<u32>,
     pub height: Option<u32>,
@@ -274,7 +274,7 @@ pub struct ResizeRequest {
     pub output_mode: OutputMode,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CropRequest {
     pub x: u32,
     pub y: u32,
@@ -283,7 +283,7 @@ pub struct CropRequest {
     pub output_mode: OutputMode,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConvertRequest {
     pub format: ConvertFormat,
     pub quality: u8,

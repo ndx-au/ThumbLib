@@ -6,6 +6,10 @@ use thiserror::Error;
 use tl_core::config::{AppConfig, AppPaths, ConfigError, SortOrder, UiPreferences};
 use tl_core::domain::{AgentNote, AssetId, CustomFieldDef, NoteId, TagNamespace};
 use tl_core::import::{ImportError, ImportOptions, ImportReport, import_folder};
+use tl_core::ops::{
+    ConvertRequest, CropRequest, OpResult, OpsError, ResizeRequest, SystemTrash, TrashPort,
+    op_convert, op_crop, op_resize,
+};
 use tl_core::stacks::{create_stack, remove_from_stack, set_stack_cover, write_through_asset};
 use tl_core::storage::{
     AssetQuery, AssetQueryHit, EntityKind, FolderCountSummary, LibraryDb, RootRecord,
@@ -60,6 +64,8 @@ pub enum BridgeError {
     Import(#[from] ImportError),
     #[error("sync/stack error: {0}")]
     Sync(#[from] SyncError),
+    #[error("image operation error: {0}")]
+    Ops(#[from] OpsError),
     #[error("trash error: {0}")]
     Trash(String),
     #[error("validation error: {0}")]
@@ -83,6 +89,7 @@ pub struct EngineBridge {
     db: LibraryDb,
     dirty: bool,
     mode: EngineMode,
+    trash_port: Box<dyn TrashPort + Send>,
 }
 
 impl EngineBridge {
@@ -97,7 +104,43 @@ impl EngineBridge {
             db,
             dirty: false,
             mode: EngineMode::Standalone,
+            trash_port: Box::new(SystemTrash),
         })
+    }
+
+    pub fn with_trash_port(mut self, trash: Box<dyn TrashPort + Send>) -> Self {
+        self.trash_port = trash;
+        self
+    }
+
+    pub fn run_resize_op(
+        &mut self,
+        asset_id: AssetId,
+        req: &ResizeRequest,
+    ) -> Result<OpResult, BridgeError> {
+        let res = op_resize(&mut self.db, asset_id, req, self.trash_port.as_ref())?;
+        self.dirty = true;
+        Ok(res)
+    }
+
+    pub fn run_crop_op(
+        &mut self,
+        asset_id: AssetId,
+        req: &CropRequest,
+    ) -> Result<OpResult, BridgeError> {
+        let res = op_crop(&mut self.db, asset_id, req, self.trash_port.as_ref())?;
+        self.dirty = true;
+        Ok(res)
+    }
+
+    pub fn run_convert_op(
+        &mut self,
+        asset_id: AssetId,
+        req: &ConvertRequest,
+    ) -> Result<OpResult, BridgeError> {
+        let res = op_convert(&mut self.db, asset_id, req, self.trash_port.as_ref())?;
+        self.dirty = true;
+        Ok(res)
     }
 
     pub fn paths(&self) -> &AppPaths {
