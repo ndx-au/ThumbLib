@@ -1160,6 +1160,30 @@ fn run_import(
         Ok(pair) => pair,
         Err(error) => return report_error(json, error.code(), &error),
     };
+    if let Some(client) = tl_daemon::DaemonClient::discover(&paths) {
+        let report = match client.import_folder(&tl_daemon::ImportRequest {
+            folder,
+            parse_xmp,
+            dry_run,
+            register_root: false,
+            root_label: None,
+        }) {
+            Ok(r) => r,
+            Err(error) => return report_error(json, error.code(), &error),
+        };
+        return emit_output(json, projected.as_deref(), &report, || {
+            format!(
+                "Imported {} (dry_run={}, folders={}, created={}, existing={}, renditions={}, warnings={})",
+                report.imported_folder.display(),
+                report.dry_run,
+                report.folders_scanned,
+                report.assets_created,
+                report.existing_sidecars_ingested,
+                report.renditions_indexed,
+                report.warnings.len()
+            )
+        });
+    }
     let mut db = match LibraryDb::open(&paths) {
         Ok(db) => db,
         Err(error) => return report_error(json, error.code(), &error),
@@ -1258,6 +1282,72 @@ fn run_query(
         Ok(p) => p,
         Err(error) => return report_error(json, error.code(), &error),
     };
+    if let Some(client) = tl_daemon::DaemonClient::discover(&paths) {
+        let mut qs_parts = Vec::new();
+        if let Some(f) = &folder {
+            qs_parts.push(format!("folder={}", tl_daemon::client::url_encode(f)));
+        }
+        if !collections.is_empty() {
+            qs_parts.push(format!(
+                "collection={}",
+                tl_daemon::client::url_encode(&collections.join(","))
+            ));
+        }
+        if !states.is_empty() {
+            qs_parts.push(format!(
+                "state={}",
+                tl_daemon::client::url_encode(&states.join(","))
+            ));
+        }
+        if !tags.is_empty() {
+            qs_parts.push(format!(
+                "tag={}",
+                tl_daemon::client::url_encode(&tags.join(","))
+            ));
+        }
+        if !parsed_fields.is_empty() {
+            let joined = parsed_fields
+                .iter()
+                .map(|fp| format!("{}={}", fp.key, fp.value))
+                .collect::<Vec<_>>()
+                .join(",");
+            qs_parts.push(format!("field={}", tl_daemon::client::url_encode(&joined)));
+        }
+        if let Some(t) = &text {
+            qs_parts.push(format!("text={}", tl_daemon::client::url_encode(t)));
+        }
+        if stacks_only {
+            qs_parts.push("stacks_only=true".to_owned());
+        }
+        qs_parts.push(format!("limit={limit}"));
+        let resp = match client.list_assets(&qs_parts.join("&")) {
+            Ok(v) => v,
+            Err(error) => return report_error(json, error.code(), &error),
+        };
+        let assets_val = resp
+            .get("assets")
+            .cloned()
+            .unwrap_or_else(|| serde_json::json!([]));
+        return emit_output(json, projected.as_deref(), &assets_val, || {
+            let arr = assets_val.as_array();
+            if arr.is_none_or(Vec::is_empty) {
+                "No matching assets.".to_owned()
+            } else {
+                arr.into_iter()
+                    .flatten()
+                    .map(|h| {
+                        format!(
+                            "{}  [{}]  {}",
+                            h["asset_id"].as_str().unwrap_or("-"),
+                            h["state"].as_str().unwrap_or("-"),
+                            h["primary_path"].as_str().unwrap_or("-")
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            }
+        });
+    }
     let db = if paths.database.is_file() {
         match LibraryDb::open_read_only(&paths.database) {
             Ok(db) => db,
@@ -1320,6 +1410,21 @@ fn run_info(
         Ok(p) => p,
         Err(error) => return report_error(json, error.code(), &error),
     };
+    if let Some(client) = tl_daemon::DaemonClient::discover(&paths) {
+        let detail = match client.get_asset(target, include_notes, include_stack) {
+            Ok(d) => d,
+            Err(error) => return report_error(json, error.code(), &error),
+        };
+        return emit_output(json, projected.as_deref(), &detail, || {
+            format!(
+                "Asset {} ({}) at {} [state={}]",
+                detail.asset_id,
+                detail.stem,
+                detail.primary_path.display(),
+                detail.state.as_deref().unwrap_or("-")
+            )
+        });
+    }
     let db = if paths.database.is_file() {
         match LibraryDb::open_read_only(&paths.database) {
             Ok(db) => db,
@@ -1380,6 +1485,39 @@ fn run_tag(
         Ok(pair) => pair,
         Err(error) => return report_error(json, error.code(), &error),
     };
+    if let Some(client) = tl_daemon::DaemonClient::discover(&paths) {
+        let patches: Vec<tl_daemon::TagPatch> = values
+            .iter()
+            .map(|v| tl_daemon::TagPatch {
+                namespace: ns,
+                value: v.clone(),
+            })
+            .collect();
+        let req = if is_add {
+            tl_daemon::AssetMutationRequest {
+                add_tags: patches,
+                ..Default::default()
+            }
+        } else {
+            tl_daemon::AssetMutationRequest {
+                remove_tags: patches,
+                ..Default::default()
+            }
+        };
+        let detail = match client.patch_asset(&target, &req) {
+            Ok(d) => d,
+            Err(error) => return report_error(json, error.code(), &error),
+        };
+        let payload = serde_json::json!({
+            "asset_id": detail.asset_id,
+            "namespace": ns,
+            "tags": detail.tags,
+            "updated_at": detail.updated_at.to_rfc3339(),
+        });
+        return emit_output(json, projected.as_deref(), &payload, || {
+            format!("Updated {ns} tags on asset {}", detail.asset_id)
+        });
+    }
     let mut db = match LibraryDb::open(&paths) {
         Ok(db) => db,
         Err(error) => return report_error(json, error.code(), &error),

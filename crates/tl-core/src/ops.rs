@@ -292,7 +292,7 @@ pub struct ConvertRequest {
     pub output_mode: OutputMode,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OpResult {
     pub operation: &'static str,
     pub source_asset_id: AssetId,

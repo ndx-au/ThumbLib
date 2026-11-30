@@ -20,6 +20,7 @@ subtle.workspace = true
 thiserror.workspace = true
 tl-core.workspace = true
 tokio.workspace = true
+tokio-stream.workspace = true
 ureq.workspace = true
 
 [dev-dependencies]

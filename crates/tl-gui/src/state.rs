@@ -269,6 +269,9 @@ pub struct StudioState {
     pub conflict_modal_open: bool,
     pub import_job: Option<ImportJobState>,
     pub watcher_events_processed: usize,
+    pub daemon_events_received: usize,
+    pub daemon_status_banner: Option<String>,
+    pub daemon_conflicts_notified: usize,
     pub inspector_snapshot: InspectorSnapshot,
     pub inspector_drafts: InspectorDrafts,
     pub preferences_open: bool,
@@ -310,7 +313,11 @@ impl StudioState {
             .into_iter()
             .map(|r| r.abs_path)
             .collect();
-        let watcher = LibraryWatcher::start(&root_paths, DEFAULT_DEBOUNCE).ok();
+        let watcher = if bridge.mode() == crate::bridge::EngineMode::Standalone {
+            LibraryWatcher::start(&root_paths, DEFAULT_DEBOUNCE).ok()
+        } else {
+            None
+        };
         let shadow_scheduler = DirtyShadowScheduler::from_config(bridge.config());
         let mut state = Self {
             preferences,
@@ -356,6 +363,9 @@ impl StudioState {
             conflict_modal_open: false,
             import_job: None,
             watcher_events_processed: 0,
+            daemon_events_received: 0,
+            daemon_status_banner: None,
+            daemon_conflicts_notified: 0,
             inspector_snapshot: InspectorSnapshot::default(),
             inspector_drafts: InspectorDrafts::default(),
             preferences_open: false,
@@ -439,6 +449,45 @@ impl StudioState {
         }
         if needs_reload {
             self.sync_status = SyncStatus::Dirty;
+            let _ = self.reload_from_bridge(bridge);
+        }
+
+        // 1b. Drain live daemon `/v1/events` SSE notifications when attached to `tl-daemon`.
+        let sse_notes = bridge.poll_daemon_sse();
+        let mut sse_needs_reload = false;
+        for note in sse_notes {
+            match note {
+                tl_daemon::SseNotification::Connected { .. } => {
+                    let was_disconnected = self.daemon_status_banner.take().is_some();
+                    sse_needs_reload = true;
+                    if was_disconnected {
+                        self.push_toast("Reconnected to ThumbLib daemon", ToastLevel::Info);
+                    }
+                }
+                tl_daemon::SseNotification::Disconnected { reason } => {
+                    self.daemon_status_banner = Some(format!(
+                        "Daemon disconnected ({reason}) — waiting to reconnect…"
+                    ));
+                }
+                tl_daemon::SseNotification::Event(ev) => {
+                    self.daemon_events_received = self.daemon_events_received.saturating_add(1);
+                    if let Some(p) = &ev.path {
+                        self.previews.invalidate_path(std::path::Path::new(p));
+                    }
+                    if ev.kind == tl_daemon::DaemonEventKind::ConflictDetected {
+                        self.daemon_conflicts_notified =
+                            self.daemon_conflicts_notified.saturating_add(1);
+                        self.push_toast(
+                            "External sidecar conflict detected via daemon",
+                            ToastLevel::Info,
+                        );
+                    }
+                    sse_needs_reload = true;
+                    batches_applied += 1;
+                }
+            }
+        }
+        if sse_needs_reload {
             let _ = self.reload_from_bridge(bridge);
         }
 

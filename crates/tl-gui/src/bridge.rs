@@ -29,12 +29,16 @@ use tl_core::watcher::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EngineMode {
     Standalone,
+    DaemonConnected,
+    DaemonDisconnected,
 }
 
 impl EngineMode {
     pub const fn label(self) -> &'static str {
         match self {
             Self::Standalone => "Standalone",
+            Self::DaemonConnected => "Daemon",
+            Self::DaemonDisconnected => "Daemon (Disconnected)",
         }
     }
 }
@@ -95,30 +99,82 @@ pub struct StudioSnapshot {
     pub assets: Vec<AssetQueryHit>,
 }
 
-/// Owns the in-process `tl-core` database, configuration, paths, and dirty-state tracking.
+/// Owns the in-process `tl-core` database, configuration, paths, dirty-state tracking,
+/// and optional `tl-daemon` SSE client attachment.
 pub struct EngineBridge {
     paths: AppPaths,
     config: AppConfig,
     db: LibraryDb,
     dirty: bool,
     mode: EngineMode,
+    daemon_sse: Option<tl_daemon::SseSubscriber>,
+    daemon_disconnect_reason: Option<String>,
     trash_port: Box<dyn TrashPort + Send>,
 }
 
 impl EngineBridge {
     /// Open (or initialize) the isolated ThumbLib config and SQLite database.
+    /// Automatically attaches to a running `tl-daemon` when present; otherwise runs standalone.
     pub fn open(config_dir: Option<PathBuf>) -> Result<Self, BridgeError> {
         let paths = AppPaths::resolve(config_dir)?;
         let config = AppConfig::load_or_create(&paths)?;
         let db = LibraryDb::open(&paths)?;
+        let (mode, daemon_sse) = if tl_daemon::DaemonClient::discover(&paths).is_some() {
+            (
+                EngineMode::DaemonConnected,
+                Some(tl_daemon::SseSubscriber::start(paths.clone())),
+            )
+        } else {
+            (EngineMode::Standalone, None)
+        };
         Ok(Self {
             paths,
             config,
             db,
             dirty: false,
-            mode: EngineMode::Standalone,
+            mode,
+            daemon_sse,
+            daemon_disconnect_reason: None,
             trash_port: Box::new(SystemTrash),
         })
+    }
+
+    /// Explicitly attempt to attach to a running `tl-daemon` for this config directory.
+    pub fn attach_daemon(&mut self) -> bool {
+        if tl_daemon::DaemonClient::discover(&self.paths).is_some() {
+            self.daemon_sse = Some(tl_daemon::SseSubscriber::start(self.paths.clone()));
+            self.mode = EngineMode::DaemonConnected;
+            self.daemon_disconnect_reason = None;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Drain pending `/v1/events` SSE notifications and update [`EngineMode`] cleanly.
+    pub fn poll_daemon_sse(&mut self) -> Vec<tl_daemon::SseNotification> {
+        let mut out = Vec::new();
+        if let Some(sub) = &self.daemon_sse {
+            while let Some(note) = sub.try_recv() {
+                match &note {
+                    tl_daemon::SseNotification::Connected { .. } => {
+                        self.mode = EngineMode::DaemonConnected;
+                        self.daemon_disconnect_reason = None;
+                    }
+                    tl_daemon::SseNotification::Disconnected { reason } => {
+                        self.mode = EngineMode::DaemonDisconnected;
+                        self.daemon_disconnect_reason = Some(reason.clone());
+                    }
+                    tl_daemon::SseNotification::Event(_) => {}
+                }
+                out.push(note);
+            }
+        }
+        out
+    }
+
+    pub fn daemon_disconnect_reason(&self) -> Option<&str> {
+        self.daemon_disconnect_reason.as_deref()
     }
 
     pub fn with_trash_port(mut self, trash: Box<dyn TrashPort + Send>) -> Self {

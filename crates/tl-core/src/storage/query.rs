@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Utc};
 use rusqlite::types::Value as SqlValue;
 use rusqlite::{OptionalExtension, params, params_from_iter};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::domain::{
     AgentNote, AssetId, CustomFieldType, CustomFields, FolderId, RelFilePath, RelFolderPath,
@@ -26,7 +26,7 @@ pub enum TagMatchMode {
     Any,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FolderCountSummary {
     pub root_id: RootId,
     pub folder_id: FolderId,
@@ -35,7 +35,7 @@ pub struct FolderCountSummary {
     pub recursive_count: usize,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TaxonomyCount {
     pub namespace: TagNamespace,
     pub name: String,
@@ -95,7 +95,7 @@ impl Default for AssetQuery {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AssetQueryHit {
     pub asset_id: AssetId,
     pub stem: String,
@@ -122,7 +122,7 @@ pub struct AssetQueryHit {
     pub stack_member_count: usize,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StackMemberSummary {
     pub asset_id: AssetId,
     pub stem: String,
@@ -133,7 +133,7 @@ pub struct StackMemberSummary {
     pub state: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StackDetail {
     pub stack_id: StackId,
     pub title: String,
@@ -146,7 +146,7 @@ pub struct StackDetail {
     pub members: Vec<StackMemberSummary>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AssetDetail {
     pub asset_id: AssetId,
     pub root_id: RootId,
@@ -173,7 +173,7 @@ pub struct AssetDetail {
     pub stack: Option<StackDetail>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QueryPlanRow {
     pub id: i64,
     pub parent: i64,

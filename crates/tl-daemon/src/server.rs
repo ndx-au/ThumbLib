@@ -8,7 +8,7 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::middleware;
 use axum::response::IntoResponse;
-use axum::routing::{get, post};
+use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use chrono::Utc;
 use serde_json::json;
@@ -94,7 +94,13 @@ impl DaemonHandle {
 
     async fn finish_shutdown(&mut self) -> Result<Option<ShadowBackupReport>, DaemonError> {
         if let Some(task) = self.server_task.take() {
-            let _ = task.await;
+            let abort_handle = task.abort_handle();
+            if tokio::time::timeout(std::time::Duration::from_millis(750), task)
+                .await
+                .is_err()
+            {
+                abort_handle.abort();
+            }
         }
         let shadow_report = self.coordinator.shutdown().await?;
         if let Some(runtime) = self.runtime.take() {
@@ -233,6 +239,23 @@ fn build_router(state: ServerState, auth: AuthState) -> Router {
     let v1 = Router::new()
         .route("/health", get(handle_health))
         .route("/shutdown", post(handle_shutdown))
+        .route("/taxonomy", get(crate::api::handle_taxonomy))
+        .route("/folders", get(crate::api::handle_folders))
+        .route("/assets", get(crate::api::handle_list_assets))
+        .route("/assets/batch", post(crate::api::handle_batch_assets))
+        .route(
+            "/assets/{id}",
+            get(crate::api::handle_get_asset).patch(crate::api::handle_patch_asset),
+        )
+        .route(
+            "/assets/{id}/preview",
+            get(crate::api::handle_asset_preview),
+        )
+        .route("/stacks", post(crate::api::handle_create_stack))
+        .route("/stacks/{id}", patch(crate::api::handle_patch_stack))
+        .route("/import", post(crate::api::handle_import))
+        .route("/ops", post(crate::api::handle_ops))
+        .route("/events", get(crate::api::handle_events_sse))
         .layer(middleware::from_fn_with_state(auth, require_bearer_auth))
         .with_state(state);
 

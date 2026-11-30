@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
 use rusqlite::{Connection, OptionalExtension, params};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::config::{AppConfig, AppPaths};
 use crate::domain::{
@@ -18,7 +18,7 @@ use crate::domain::{
 
 use super::{EntityKind, LibraryDb, StorageError};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RootRecord {
     pub id: RootId,
     pub label: String,
@@ -26,7 +26,7 @@ pub struct RootRecord {
     pub created_at: DateTime<Utc>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FolderRecord {
     pub id: FolderId,
     pub root_id: RootId,
@@ -34,7 +34,7 @@ pub struct FolderRecord {
     pub parent_folder_id: Option<FolderId>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StackRecord {
     pub id: StackId,
     pub folder_id: Option<FolderId>,
@@ -44,7 +44,7 @@ pub struct StackRecord {
     pub updated_at: DateTime<Utc>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RenditionRecord {
     pub id: RenditionId,
     pub asset_id: AssetId,
@@ -59,7 +59,7 @@ pub struct RenditionRecord {
     pub mtime: Option<i64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TagRecord {
     pub id: TagId,
     pub kind: TagNamespace,
@@ -513,6 +513,35 @@ impl LibraryDb {
                 params![i64::from(order), aid],
             )?;
         }
+        Ok(())
+    }
+
+    /// Update an asset's human-readable title and refresh FTS5.
+    pub fn set_asset_title(
+        &self,
+        asset_id: AssetId,
+        title: Option<&str>,
+    ) -> Result<(), StorageError> {
+        let cleaned = title.map(str::trim).filter(|s| !s.is_empty());
+        self.conn.execute(
+            "UPDATE assets SET title = ?1 WHERE id = ?2",
+            params![cleaned, asset_id.to_string()],
+        )?;
+        self.sync_fts_for_asset(asset_id)?;
+        Ok(())
+    }
+
+    /// Set or clear an asset's remix lineage (`parent_asset_id`).
+    pub fn set_asset_parent(
+        &self,
+        asset_id: AssetId,
+        parent_id: Option<AssetId>,
+    ) -> Result<(), StorageError> {
+        let parent_str = parent_id.map(|id| id.to_string());
+        self.conn.execute(
+            "UPDATE assets SET parent_asset_id = ?1 WHERE id = ?2",
+            params![parent_str, asset_id.to_string()],
+        )?;
         Ok(())
     }
 

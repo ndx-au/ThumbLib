@@ -6,13 +6,20 @@
 //! Local loopback daemon, single-writer SQLite coordinator, REST/SSE API, and MCP server
 //! for the ThumbLib engine (`ADR-0006`).
 
+pub mod api;
 pub mod auth;
+pub mod client;
 pub mod coordinator;
 pub mod error;
 pub mod events;
 pub mod lifecycle;
 pub mod server;
 
+pub use api::{
+    AssetMutationRequest, BatchAssetMutationRequest, CreateStackRequest, FoldersResponse,
+    ImportRequest, NoteAddition, OpsRequest, PatchStackRequest, TagPatch, TaxonomyResponse,
+};
+pub use client::{DaemonClient, DaemonTransport, SseNotification, SseSubscriber};
 pub use coordinator::{CoordinatorContext, DbCoordinator, HealthSnapshot};
 pub use error::DaemonError;
 pub use events::{DaemonEvent, DaemonEventKind, EventBus};

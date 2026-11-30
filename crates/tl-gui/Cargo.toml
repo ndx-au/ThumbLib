@@ -34,8 +34,10 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tl-core.workspace = true
+tl-daemon.workspace = true
 trash = "5"
 
 [dev-dependencies]
 sha2.workspace = true
 tempfile.workspace = true
+tokio.workspace = true
