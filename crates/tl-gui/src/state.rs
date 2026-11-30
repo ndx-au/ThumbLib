@@ -1,6 +1,7 @@
 //! Pure-data studio state, command dispatch, toast queue, and `craft-quit` shutdown guard.
 
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use craft_keymap::Platform;
@@ -9,11 +10,13 @@ use tl_core::config::{
     CopyPathModifier, MAX_GALLERY_TILE_SIZE, MIN_GALLERY_TILE_SIZE, SortOrder, ThemePreference,
     UiPreferences,
 };
-use tl_core::domain::AssetId;
-use tl_core::storage::{AssetQuery, AssetQueryHit, RootRecord};
+use tl_core::domain::{AssetId, RootId, TagNamespace};
+use tl_core::storage::{AssetQuery, AssetQueryHit, RootRecord, TagMatchMode, TaxonomyCount};
 
 use crate::bridge::{EngineBridge, ShadowFlushOutcome, StudioSnapshot, SyncStatus};
 use crate::keymap::{StudioAction, StudioKeymap};
+use crate::platform::{FolderPicker, reveal_in_file_manager};
+use crate::sidebar::{FolderTreeNode, build_folder_tree};
 
 /// Default lifetime for transient toast notifications.
 pub const DEFAULT_TOAST_TTL: Duration = Duration::from_secs(4);
@@ -65,6 +68,34 @@ pub enum StudioCommand {
         size_warning: bool,
     },
     SetYoutubeMaxBytes(u64),
+    // Sidebar folder tree & taxonomy filters (P02-S02)
+    SetFolderFilterText(String),
+    SetIncludeSubfolders(bool),
+    SelectFolderScope {
+        root_id: Option<RootId>,
+        folder_rel: Option<String>,
+    },
+    RequestAddLibraryRoot,
+    AddLibraryRoot(PathBuf),
+    ImportFolder(PathBuf),
+    RemoveLibraryRoot(PathBuf),
+    RevealPath(PathBuf),
+    CopyFolderPath(PathBuf),
+    SetTagMatchMode(TagMatchMode),
+    ToggleIncludeTag {
+        namespace: TagNamespace,
+        name: String,
+    },
+    ToggleExcludeTag {
+        namespace: TagNamespace,
+        name: String,
+    },
+    SetQuickStacksOnly(bool),
+    SetQuickHasAgentNotes(bool),
+    SetQuickUnassignedOrInbox(bool),
+    SetQuickOverMaxBytes(bool),
+    ClearAllFilters,
+    // Selection & notifications
     SelectAllVisible,
     ClearSelection,
     PushToast {
@@ -80,9 +111,24 @@ pub enum StudioCommand {
 pub struct StudioState {
     pub preferences: UiPreferences,
     pub search_query: String,
+    pub folder_filter_text: String,
+    pub active_root_filter: Option<RootId>,
     pub active_folder_filter: Option<String>,
+    pub tag_match_mode: TagMatchMode,
+    pub included_states: BTreeSet<String>,
+    pub included_collections: BTreeSet<String>,
+    pub included_tags: BTreeSet<String>,
+    pub excluded_states: BTreeSet<String>,
+    pub excluded_collections: BTreeSet<String>,
+    pub excluded_tags: BTreeSet<String>,
+    pub quick_stacks_only: bool,
+    pub quick_has_agent_notes: bool,
+    pub quick_unassigned_or_inbox: bool,
+    pub quick_over_max_bytes: bool,
     pub total_assets: usize,
     pub roots: Vec<RootRecord>,
+    pub folder_tree: Vec<FolderTreeNode>,
+    pub taxonomy_counts: Vec<TaxonomyCount>,
     pub assets: Vec<AssetQueryHit>,
     pub selected_ids: BTreeSet<AssetId>,
     pub preferences_open: bool,
@@ -91,6 +137,8 @@ pub struct StudioState {
     pub toasts: Vec<ToastItem>,
     next_toast_id: u64,
     pub keymap: StudioKeymap,
+    pub folder_picker: FolderPicker,
+    pub last_copied_text: Option<String>,
     pub close_guard: Option<CloseGuard<CloseTarget>>,
     pub quit_completed: bool,
     pub should_close_viewport: bool,
@@ -107,9 +155,24 @@ impl StudioState {
         let mut state = Self {
             preferences,
             search_query: String::new(),
+            folder_filter_text: String::new(),
+            active_root_filter: None,
             active_folder_filter: initial_folder,
+            tag_match_mode: TagMatchMode::All,
+            included_states: BTreeSet::new(),
+            included_collections: BTreeSet::new(),
+            included_tags: BTreeSet::new(),
+            excluded_states: BTreeSet::new(),
+            excluded_collections: BTreeSet::new(),
+            excluded_tags: BTreeSet::new(),
+            quick_stacks_only: false,
+            quick_has_agent_notes: false,
+            quick_unassigned_or_inbox: false,
+            quick_over_max_bytes: false,
             total_assets: 0,
             roots: Vec::new(),
+            folder_tree: Vec::new(),
+            taxonomy_counts: Vec::new(),
             assets: Vec::new(),
             selected_ids: BTreeSet::new(),
             preferences_open: false,
@@ -122,6 +185,8 @@ impl StudioState {
             toasts: Vec::new(),
             next_toast_id: 1,
             keymap: StudioKeymap::new(platform),
+            folder_picker: FolderPicker::new(),
+            last_copied_text: None,
             close_guard: None,
             quit_completed: false,
             should_close_viewport: false,
@@ -132,16 +197,63 @@ impl StudioState {
         state
     }
 
-    /// Build the active [`AssetQuery`] from current shell filter state.
+    pub fn has_active_filters(&self) -> bool {
+        !self.search_query.trim().is_empty()
+            || !self.folder_filter_text.trim().is_empty()
+            || self.active_root_filter.is_some()
+            || self.active_folder_filter.is_some()
+            || !self.included_states.is_empty()
+            || !self.included_collections.is_empty()
+            || !self.included_tags.is_empty()
+            || !self.excluded_states.is_empty()
+            || !self.excluded_collections.is_empty()
+            || !self.excluded_tags.is_empty()
+            || self.quick_stacks_only
+            || self.quick_has_agent_notes
+            || self.quick_unassigned_or_inbox
+            || self.quick_over_max_bytes
+    }
+
+    pub fn is_tag_included(&self, namespace: TagNamespace, name: &str) -> bool {
+        match namespace {
+            TagNamespace::State => self.included_states.contains(name),
+            TagNamespace::Collection => self.included_collections.contains(name),
+            TagNamespace::User => self.included_tags.contains(name),
+        }
+    }
+
+    pub fn is_tag_excluded(&self, namespace: TagNamespace, name: &str) -> bool {
+        match namespace {
+            TagNamespace::State => self.excluded_states.contains(name),
+            TagNamespace::Collection => self.excluded_collections.contains(name),
+            TagNamespace::User => self.excluded_tags.contains(name),
+        }
+    }
+
+    /// Build the active [`AssetQuery`] from current shell, folder, taxonomy, and quick filter state.
     pub fn current_query(&self) -> AssetQuery {
         let text = self.search_query.trim();
         AssetQuery {
+            root_id: self.active_root_filter,
             folder: self.active_folder_filter.clone(),
             include_subfolders: self.preferences.include_subfolders,
+            tag_match_mode: self.tag_match_mode,
+            collections: self.included_collections.iter().cloned().collect(),
+            states: self.included_states.iter().cloned().collect(),
+            tags: self.included_tags.iter().cloned().collect(),
+            excluded_collections: self.excluded_collections.iter().cloned().collect(),
+            excluded_states: self.excluded_states.iter().cloned().collect(),
+            excluded_tags: self.excluded_tags.iter().cloned().collect(),
+            fields: Vec::new(),
             text: (!text.is_empty()).then(|| text.to_owned()),
+            stacks_only: self.quick_stacks_only,
+            has_agent_notes: self.quick_has_agent_notes,
+            unassigned_or_inbox: self.quick_unassigned_or_inbox,
+            over_max_bytes: self
+                .quick_over_max_bytes
+                .then_some(self.preferences.youtube_max_bytes),
             limit: 10_000,
             offset: 0,
-            ..AssetQuery::default()
         }
     }
 
@@ -152,7 +264,9 @@ impl StudioState {
             .load_snapshot(&query, self.preferences.sort_order)
             .map_err(|e| e.to_string())?;
         self.total_assets = snapshot.total_assets;
+        self.folder_tree = build_folder_tree(&snapshot.roots, &snapshot.folder_counts);
         self.roots = snapshot.roots;
+        self.taxonomy_counts = snapshot.taxonomy_counts;
         self.assets = snapshot.assets;
         // Retain only selections still present in the visible result set.
         let visible: BTreeSet<AssetId> = self.assets.iter().map(|a| a.asset_id).collect();
@@ -327,6 +441,168 @@ impl StudioState {
                 if self.preferences.youtube_max_bytes != clamped {
                     self.preferences.youtube_max_bytes = clamped;
                     self.persist_preferences(bridge);
+                    if self.quick_over_max_bytes
+                        && let Err(err) = self.reload_from_bridge(bridge)
+                    {
+                        self.set_error(format!("Filter reload failed: {err}"));
+                    }
+                }
+            }
+            StudioCommand::SetFolderFilterText(text) => {
+                self.folder_filter_text = text;
+            }
+            StudioCommand::SetIncludeSubfolders(include) => {
+                if self.preferences.include_subfolders != include {
+                    self.preferences.include_subfolders = include;
+                    self.persist_preferences(bridge);
+                    if let Err(err) = self.reload_from_bridge(bridge) {
+                        self.set_error(format!("Folder scope reload failed: {err}"));
+                    }
+                }
+            }
+            StudioCommand::SelectFolderScope {
+                root_id,
+                folder_rel,
+            } => {
+                self.active_root_filter = root_id;
+                self.active_folder_filter = folder_rel;
+                if let Err(err) = self.reload_from_bridge(bridge) {
+                    self.set_error(format!("Folder filter failed: {err}"));
+                }
+            }
+            StudioCommand::RequestAddLibraryRoot => {
+                self.folder_picker.request_library_root(None);
+            }
+            StudioCommand::AddLibraryRoot(path) => match bridge.add_and_import_root(&path) {
+                Ok(report) => {
+                    self.push_toast(
+                        format!(
+                            "Added root {} ({} assets indexed)",
+                            path.display(),
+                            report.assets_created + report.existing_sidecars_ingested
+                        ),
+                        ToastLevel::Success,
+                    );
+                    if let Err(err) = self.reload_from_bridge(bridge) {
+                        self.set_error(format!("Reload after root add failed: {err}"));
+                    }
+                }
+                Err(err) => self.set_error(format!("Failed to add library root: {err}")),
+            },
+            StudioCommand::ImportFolder(path) => match bridge.import_folder(&path) {
+                Ok(report) => {
+                    self.push_toast(
+                        format!(
+                            "Rescanned {} ({} new, {} sidecars)",
+                            path.display(),
+                            report.assets_created,
+                            report.existing_sidecars_ingested
+                        ),
+                        ToastLevel::Success,
+                    );
+                    if let Err(err) = self.reload_from_bridge(bridge) {
+                        self.set_error(format!("Reload after import failed: {err}"));
+                    }
+                }
+                Err(err) => self.set_error(format!("Folder import failed: {err}")),
+            },
+            StudioCommand::RemoveLibraryRoot(abs_path) => match bridge.remove_root(&abs_path) {
+                Ok(true) => {
+                    // Clear active folder filter if it belonged to the removed root.
+                    self.active_root_filter = None;
+                    self.active_folder_filter = None;
+                    self.push_toast(
+                        format!("Removed root {} (files untouched)", abs_path.display()),
+                        ToastLevel::Info,
+                    );
+                    if let Err(err) = self.reload_from_bridge(bridge) {
+                        self.set_error(format!("Reload after root removal failed: {err}"));
+                    }
+                }
+                Ok(false) => {
+                    self.push_toast("Root was already removed.", ToastLevel::Warning);
+                }
+                Err(err) => self.set_error(format!("Failed to remove root: {err}")),
+            },
+            StudioCommand::RevealPath(path) => {
+                if let Err(err) = reveal_in_file_manager(&path) {
+                    self.set_error(format!("Could not reveal {}: {err}", path.display()));
+                }
+            }
+            StudioCommand::CopyFolderPath(path) => {
+                let text = path.to_string_lossy().into_owned();
+                self.last_copied_text = Some(text.clone());
+                self.push_toast(format!("Copied: {text}"), ToastLevel::Success);
+            }
+            StudioCommand::SetTagMatchMode(mode) => {
+                if self.tag_match_mode != mode {
+                    self.tag_match_mode = mode;
+                    if let Err(err) = self.reload_from_bridge(bridge) {
+                        self.set_error(format!("Taxonomy filter failed: {err}"));
+                    }
+                }
+            }
+            StudioCommand::ToggleIncludeTag { namespace, name } => {
+                let (inc, exc) = self.tag_sets_mut(namespace);
+                if !inc.remove(&name) {
+                    exc.remove(&name);
+                    inc.insert(name);
+                }
+                if let Err(err) = self.reload_from_bridge(bridge) {
+                    self.set_error(format!("Taxonomy filter failed: {err}"));
+                }
+            }
+            StudioCommand::ToggleExcludeTag { namespace, name } => {
+                let (inc, exc) = self.tag_sets_mut(namespace);
+                if !exc.remove(&name) {
+                    inc.remove(&name);
+                    exc.insert(name);
+                }
+                if let Err(err) = self.reload_from_bridge(bridge) {
+                    self.set_error(format!("Taxonomy filter failed: {err}"));
+                }
+            }
+            StudioCommand::SetQuickStacksOnly(enabled) => {
+                self.quick_stacks_only = enabled;
+                if let Err(err) = self.reload_from_bridge(bridge) {
+                    self.set_error(format!("Quick filter failed: {err}"));
+                }
+            }
+            StudioCommand::SetQuickHasAgentNotes(enabled) => {
+                self.quick_has_agent_notes = enabled;
+                if let Err(err) = self.reload_from_bridge(bridge) {
+                    self.set_error(format!("Quick filter failed: {err}"));
+                }
+            }
+            StudioCommand::SetQuickUnassignedOrInbox(enabled) => {
+                self.quick_unassigned_or_inbox = enabled;
+                if let Err(err) = self.reload_from_bridge(bridge) {
+                    self.set_error(format!("Quick filter failed: {err}"));
+                }
+            }
+            StudioCommand::SetQuickOverMaxBytes(enabled) => {
+                self.quick_over_max_bytes = enabled;
+                if let Err(err) = self.reload_from_bridge(bridge) {
+                    self.set_error(format!("Quick filter failed: {err}"));
+                }
+            }
+            StudioCommand::ClearAllFilters => {
+                self.search_query.clear();
+                self.folder_filter_text.clear();
+                self.active_root_filter = None;
+                self.active_folder_filter = None;
+                self.included_states.clear();
+                self.included_collections.clear();
+                self.included_tags.clear();
+                self.excluded_states.clear();
+                self.excluded_collections.clear();
+                self.excluded_tags.clear();
+                self.quick_stacks_only = false;
+                self.quick_has_agent_notes = false;
+                self.quick_unassigned_or_inbox = false;
+                self.quick_over_max_bytes = false;
+                if let Err(err) = self.reload_from_bridge(bridge) {
+                    self.set_error(format!("Clear filters failed: {err}"));
                 }
             }
             StudioCommand::SelectAllVisible => {
@@ -350,6 +626,20 @@ impl StudioState {
         }
     }
 
+    fn tag_sets_mut(
+        &mut self,
+        namespace: TagNamespace,
+    ) -> (&mut BTreeSet<String>, &mut BTreeSet<String>) {
+        match namespace {
+            TagNamespace::State => (&mut self.included_states, &mut self.excluded_states),
+            TagNamespace::Collection => (
+                &mut self.included_collections,
+                &mut self.excluded_collections,
+            ),
+            TagNamespace::User => (&mut self.included_tags, &mut self.excluded_tags),
+        }
+    }
+
     fn persist_preferences(&mut self, bridge: &mut EngineBridge) {
         if let Err(err) = bridge.save_ui_preferences(self.preferences.clone()) {
             self.set_error(format!("Failed to save preferences: {err}"));
@@ -358,8 +648,6 @@ impl StudioState {
 
     /// Run `craft-quit` [`CloseGuard`] flow: if the database is dirty, flush a validated
     /// rolling shadow backup (`shadows/thumblib.shadow.01.sqlite`) before permitting exit.
-    /// Returns `Ok(ShadowFlushOutcome)` when exit may proceed, or `Err(String)` if shadow
-    /// backup failed (surfacing a non-blocking error banner without panicking).
     pub fn execute_clean_shutdown(
         &mut self,
         bridge: &mut EngineBridge,

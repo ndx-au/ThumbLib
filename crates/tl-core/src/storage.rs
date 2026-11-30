@@ -25,8 +25,8 @@ pub use backup::{
     verify_database,
 };
 pub use query::{
-    AssetDetail, AssetQuery, AssetQueryHit, FieldPredicate, QueryPlanRow, StackDetail,
-    StackMemberSummary,
+    AssetDetail, AssetQuery, AssetQueryHit, FieldPredicate, FolderCountSummary, QueryPlanRow,
+    StackDetail, StackMemberSummary, TagMatchMode, TaxonomyCount,
 };
 pub use repo::{FolderRecord, RenditionRecord, RootRecord, StackRecord, TagRecord};
 pub use schema::{ConnectionPragmas, DB_SCHEMA_VERSION, REQUIRED_TABLES};

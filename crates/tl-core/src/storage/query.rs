@@ -10,7 +10,7 @@ use serde::Serialize;
 
 use crate::domain::{
     AgentNote, AssetId, CustomFieldType, CustomFields, FolderId, RelFilePath, RelFolderPath,
-    RootId, StackId, Tags,
+    RootId, StackId, TagNamespace, Tags,
 };
 
 use super::repo::{
@@ -18,6 +18,29 @@ use super::repo::{
     get_stack_tags_conn, list_agent_notes_conn, list_renditions_conn, parse_rfc3339_utc,
 };
 use super::{EntityKind, LibraryDb, StorageError};
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum TagMatchMode {
+    #[default]
+    All,
+    Any,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FolderCountSummary {
+    pub root_id: RootId,
+    pub folder_id: FolderId,
+    pub rel_path: RelFolderPath,
+    pub direct_count: usize,
+    pub recursive_count: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TaxonomyCount {
+    pub namespace: TagNamespace,
+    pub name: String,
+    pub count: usize,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FieldPredicate {
@@ -27,14 +50,22 @@ pub struct FieldPredicate {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AssetQuery {
+    pub root_id: Option<RootId>,
     pub folder: Option<String>,
     pub include_subfolders: bool,
+    pub tag_match_mode: TagMatchMode,
     pub collections: Vec<String>,
     pub states: Vec<String>,
     pub tags: Vec<String>,
+    pub excluded_collections: Vec<String>,
+    pub excluded_states: Vec<String>,
+    pub excluded_tags: Vec<String>,
     pub fields: Vec<FieldPredicate>,
     pub text: Option<String>,
     pub stacks_only: bool,
+    pub has_agent_notes: bool,
+    pub unassigned_or_inbox: bool,
+    pub over_max_bytes: Option<u64>,
     pub limit: usize,
     pub offset: usize,
 }
@@ -42,14 +73,22 @@ pub struct AssetQuery {
 impl Default for AssetQuery {
     fn default() -> Self {
         Self {
+            root_id: None,
             folder: None,
             include_subfolders: true,
+            tag_match_mode: TagMatchMode::All,
             collections: Vec::new(),
             states: Vec::new(),
             tags: Vec::new(),
+            excluded_collections: Vec::new(),
+            excluded_states: Vec::new(),
+            excluded_tags: Vec::new(),
             fields: Vec::new(),
             text: None,
             stacks_only: false,
+            has_agent_notes: false,
+            unassigned_or_inbox: false,
+            over_max_bytes: None,
             limit: 20,
             offset: 0,
         }
@@ -73,6 +112,14 @@ pub struct AssetQueryHit {
     pub updated_at: DateTime<Utc>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub snippet: Option<String>,
+    #[serde(skip)]
+    pub primary_bytes: u64,
+    #[serde(skip)]
+    pub primary_format: Option<String>,
+    #[serde(skip)]
+    pub rendition_count: usize,
+    #[serde(skip)]
+    pub stack_member_count: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -184,6 +231,10 @@ impl LibraryDb {
             variant_label: Option<String>,
             updated_at_str: String,
             primary_filename: Option<String>,
+            primary_bytes: u64,
+            primary_format: Option<String>,
+            rendition_count: usize,
+            stack_member_count: usize,
             snippet: Option<String>,
         }
 
@@ -201,7 +252,11 @@ impl LibraryDb {
                 row.get::<_, Option<String>>(7)?,
                 row.get::<_, String>(8)?,
                 row.get::<_, Option<String>>(9)?,
-                row.get::<_, Option<String>>(10)?,
+                row.get::<_, Option<i64>>(10)?,
+                row.get::<_, Option<String>>(11)?,
+                row.get::<_, i64>(12)?,
+                row.get::<_, i64>(13)?,
+                row.get::<_, Option<String>>(14)?,
             ))
         })?;
         for row in mapped {
@@ -216,6 +271,10 @@ impl LibraryDb {
                 variant_label,
                 updated_at_str,
                 primary_filename,
+                primary_bytes_opt,
+                primary_format,
+                rendition_count_i64,
+                stack_member_count_i64,
                 snippet,
             ) = row?;
             let asset_id: AssetId = asset_id_str.parse().map_err(|_| {
@@ -238,6 +297,12 @@ impl LibraryDb {
                 variant_label,
                 updated_at_str,
                 primary_filename,
+                primary_bytes: primary_bytes_opt
+                    .and_then(|v| u64::try_from(v).ok())
+                    .unwrap_or(0),
+                primary_format,
+                rendition_count: usize::try_from(rendition_count_i64).unwrap_or(0),
+                stack_member_count: usize::try_from(stack_member_count_i64).unwrap_or(0),
                 snippet,
             });
         }
@@ -317,6 +382,10 @@ impl LibraryDb {
                 custom_fields,
                 updated_at,
                 snippet: row.snippet,
+                primary_bytes: row.primary_bytes,
+                primary_format: row.primary_format,
+                rendition_count: row.rendition_count,
+                stack_member_count: row.stack_member_count,
             });
         }
         Ok(hits)
@@ -327,36 +396,38 @@ impl LibraryDb {
         asset_ids: &[String],
     ) -> Result<BTreeMap<String, Tags>, StorageError> {
         let mut out: BTreeMap<String, Tags> = BTreeMap::new();
-        if asset_ids.is_empty() {
-            return Ok(out);
-        }
-        let placeholders = (1..=asset_ids.len())
-            .map(|i| format!("?{i}"))
-            .collect::<Vec<_>>()
-            .join(",");
-        let sql = format!(
-            "SELECT at.asset_id, t.kind, t.name
-             FROM asset_tags at
-             JOIN tags t ON t.id = at.tag_id
-             WHERE at.asset_id IN ({placeholders})
-             ORDER BY t.kind ASC, t.sort_order ASC, t.name ASC"
-        );
-        let mut stmt = self.conn.prepare(&sql)?;
-        let rows = stmt.query_map(params_from_iter(asset_ids.iter()), |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-            ))
-        })?;
-        for row in rows {
-            let (aid, kind, name) = row?;
-            let entry = out.entry(aid).or_default();
-            match kind.as_str() {
-                "user" => entry.user.push(name),
-                "collection" => entry.collection.push(name),
-                "state" => entry.state.push(name),
-                _ => {}
+        for chunk in asset_ids.chunks(500) {
+            if chunk.is_empty() {
+                continue;
+            }
+            let placeholders = (1..=chunk.len())
+                .map(|i| format!("?{i}"))
+                .collect::<Vec<_>>()
+                .join(",");
+            let sql = format!(
+                "SELECT at.asset_id, t.kind, t.name
+                 FROM asset_tags at
+                 JOIN tags t ON t.id = at.tag_id
+                 WHERE at.asset_id IN ({placeholders})
+                 ORDER BY t.kind ASC, t.sort_order ASC, t.name ASC"
+            );
+            let mut stmt = self.conn.prepare(&sql)?;
+            let rows = stmt.query_map(params_from_iter(chunk.iter()), |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })?;
+            for row in rows {
+                let (aid, kind, name) = row?;
+                let entry = out.entry(aid).or_default();
+                match kind.as_str() {
+                    "user" => entry.user.push(name),
+                    "collection" => entry.collection.push(name),
+                    "state" => entry.state.push(name),
+                    _ => {}
+                }
             }
         }
         Ok(out)
@@ -367,36 +438,38 @@ impl LibraryDb {
         stack_ids: &[String],
     ) -> Result<BTreeMap<String, Tags>, StorageError> {
         let mut out: BTreeMap<String, Tags> = BTreeMap::new();
-        if stack_ids.is_empty() {
-            return Ok(out);
-        }
-        let placeholders = (1..=stack_ids.len())
-            .map(|i| format!("?{i}"))
-            .collect::<Vec<_>>()
-            .join(",");
-        let sql = format!(
-            "SELECT st.stack_id, t.kind, t.name
-             FROM stack_tags st
-             JOIN tags t ON t.id = st.tag_id
-             WHERE st.stack_id IN ({placeholders})
-             ORDER BY t.kind ASC, t.sort_order ASC, t.name ASC"
-        );
-        let mut stmt = self.conn.prepare(&sql)?;
-        let rows = stmt.query_map(params_from_iter(stack_ids.iter()), |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-            ))
-        })?;
-        for row in rows {
-            let (sid, kind, name) = row?;
-            let entry = out.entry(sid).or_default();
-            match kind.as_str() {
-                "user" => entry.user.push(name),
-                "collection" => entry.collection.push(name),
-                "state" => entry.state.push(name),
-                _ => {}
+        for chunk in stack_ids.chunks(500) {
+            if chunk.is_empty() {
+                continue;
+            }
+            let placeholders = (1..=chunk.len())
+                .map(|i| format!("?{i}"))
+                .collect::<Vec<_>>()
+                .join(",");
+            let sql = format!(
+                "SELECT st.stack_id, t.kind, t.name
+                 FROM stack_tags st
+                 JOIN tags t ON t.id = st.tag_id
+                 WHERE st.stack_id IN ({placeholders})
+                 ORDER BY t.kind ASC, t.sort_order ASC, t.name ASC"
+            );
+            let mut stmt = self.conn.prepare(&sql)?;
+            let rows = stmt.query_map(params_from_iter(chunk.iter()), |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })?;
+            for row in rows {
+                let (sid, kind, name) = row?;
+                let entry = out.entry(sid).or_default();
+                match kind.as_str() {
+                    "user" => entry.user.push(name),
+                    "collection" => entry.collection.push(name),
+                    "state" => entry.state.push(name),
+                    _ => {}
+                }
             }
         }
         Ok(out)
@@ -408,51 +481,53 @@ impl LibraryDb {
         ids: &[String],
     ) -> Result<BTreeMap<String, CustomFields>, StorageError> {
         let mut out: BTreeMap<String, CustomFields> = BTreeMap::new();
-        if ids.is_empty() {
-            return Ok(out);
-        }
-        let placeholders = (2..=ids.len() + 1)
-            .map(|i| format!("?{i}"))
-            .collect::<Vec<_>>()
-            .join(",");
-        let sql = format!(
-            "SELECT entity_id, field_key, value_text, value_num, value_bool
-             FROM custom_field_values
-             WHERE entity_kind = ?1 AND entity_id IN ({placeholders})
-             ORDER BY field_key ASC"
-        );
-        let mut bound: Vec<SqlValue> = Vec::with_capacity(ids.len() + 1);
-        bound.push(SqlValue::Text(kind.as_str().to_owned()));
-        for id in ids {
-            bound.push(SqlValue::Text(id.clone()));
-        }
-        let mut stmt = self.conn.prepare(&sql)?;
-        let rows = stmt.query_map(params_from_iter(bound.iter()), |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, Option<String>>(2)?,
-                row.get::<_, Option<f64>>(3)?,
-                row.get::<_, Option<i64>>(4)?,
-            ))
-        })?;
-        for row in rows {
-            let (eid, key, text, num, boolean) = row?;
-            let entry = out.entry(eid).or_default();
-            if let Some(t) = text {
-                entry.insert(key, crate::domain::CustomFieldValue::Text(t));
-            } else if let Some(n) = num {
-                if let Some(number) =
-                    if n.fract() == 0.0 && n >= i64::MIN as f64 && n <= i64::MAX as f64 {
-                        Some(serde_json::Number::from(n as i64))
-                    } else {
-                        serde_json::Number::from_f64(n)
+        for chunk in ids.chunks(500) {
+            if chunk.is_empty() {
+                continue;
+            }
+            let placeholders = (2..=chunk.len() + 1)
+                .map(|i| format!("?{i}"))
+                .collect::<Vec<_>>()
+                .join(",");
+            let sql = format!(
+                "SELECT entity_id, field_key, value_text, value_num, value_bool
+                 FROM custom_field_values
+                 WHERE entity_kind = ?1 AND entity_id IN ({placeholders})
+                 ORDER BY field_key ASC"
+            );
+            let mut bound: Vec<SqlValue> = Vec::with_capacity(chunk.len() + 1);
+            bound.push(SqlValue::Text(kind.as_str().to_owned()));
+            for id in chunk {
+                bound.push(SqlValue::Text(id.clone()));
+            }
+            let mut stmt = self.conn.prepare(&sql)?;
+            let rows = stmt.query_map(params_from_iter(bound.iter()), |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                    row.get::<_, Option<f64>>(3)?,
+                    row.get::<_, Option<i64>>(4)?,
+                ))
+            })?;
+            for row in rows {
+                let (eid, key, text, num, boolean) = row?;
+                let entry = out.entry(eid).or_default();
+                if let Some(t) = text {
+                    entry.insert(key, crate::domain::CustomFieldValue::Text(t));
+                } else if let Some(n) = num {
+                    if let Some(number) =
+                        if n.fract() == 0.0 && n >= i64::MIN as f64 && n <= i64::MAX as f64 {
+                            Some(serde_json::Number::from(n as i64))
+                        } else {
+                            serde_json::Number::from_f64(n)
+                        }
+                    {
+                        entry.insert(key, crate::domain::CustomFieldValue::Number(number));
                     }
-                {
-                    entry.insert(key, crate::domain::CustomFieldValue::Number(number));
+                } else if let Some(b) = boolean {
+                    entry.insert(key, crate::domain::CustomFieldValue::Boolean(b != 0));
                 }
-            } else if let Some(b) = boolean {
-                entry.insert(key, crate::domain::CustomFieldValue::Boolean(b != 0));
             }
         }
         Ok(out)
@@ -831,6 +906,108 @@ impl LibraryDb {
         Ok((merged_tags, merged_fields))
     }
 
+    /// Return per-folder direct and recursive asset counts across all registered Library Roots.
+    pub fn list_folder_counts(&self) -> Result<Vec<FolderCountSummary>, StorageError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT f.root_id, f.id, f.rel_path, COUNT(a.id) AS direct_count
+             FROM folders f
+             LEFT JOIN assets a ON a.folder_id = f.id
+             GROUP BY f.id
+             ORDER BY f.root_id ASC, f.rel_path ASC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, i64>(3)?,
+            ))
+        })?;
+
+        let mut summaries = Vec::new();
+        for row in rows {
+            let (root_str, folder_str, rel_str, direct_i64) = row?;
+            let root_id: RootId = root_str.parse().map_err(|_| {
+                StorageError::InvalidRowData(format!("invalid root_id {root_str:?}"))
+            })?;
+            let folder_id: FolderId = folder_str.parse().map_err(|_| {
+                StorageError::InvalidRowData(format!("invalid folder_id {folder_str:?}"))
+            })?;
+            let rel_path: RelFolderPath = rel_str.parse()?;
+            let direct_count = usize::try_from(direct_i64).unwrap_or(0);
+            summaries.push(FolderCountSummary {
+                root_id,
+                folder_id,
+                rel_path,
+                direct_count,
+                recursive_count: direct_count,
+            });
+        }
+
+        // Compute recursive counts per root by summing descendants sharing the path prefix.
+        let snapshot: Vec<(RootId, String, usize)> = summaries
+            .iter()
+            .map(|s| (s.root_id, s.rel_path.as_str().to_owned(), s.direct_count))
+            .collect();
+        for summary in &mut summaries {
+            let prefix = summary.rel_path.as_str();
+            let mut total = 0_usize;
+            for (rid, rel, direct) in &snapshot {
+                if *rid != summary.root_id {
+                    continue;
+                }
+                let matches = if prefix.is_empty() {
+                    true
+                } else {
+                    rel == prefix
+                        || (rel.len() > prefix.len()
+                            && rel.starts_with(prefix)
+                            && rel.as_bytes().get(prefix.len()) == Some(&b'/'))
+                };
+                if matches {
+                    total = total.saturating_add(*direct);
+                }
+            }
+            summary.recursive_count = total;
+        }
+
+        Ok(summaries)
+    }
+
+    /// Return live asset counts for all typed taxonomy tags (`state`, `collection`, `user`),
+    /// counting both direct `asset_tags` and inherited `stack_tags` without double-counting.
+    pub fn list_taxonomy_counts(&self) -> Result<Vec<TaxonomyCount>, StorageError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT t.kind, t.name,
+                    (SELECT COUNT(*) FROM assets a
+                     WHERE EXISTS (SELECT 1 FROM asset_tags at WHERE at.tag_id = t.id AND at.asset_id = a.id)
+                        OR (a.stack_id IS NOT NULL AND EXISTS (SELECT 1 FROM stack_tags st WHERE st.tag_id = t.id AND st.stack_id = a.stack_id))
+                    ) AS asset_count
+             FROM tags t
+             ORDER BY t.kind ASC, t.sort_order ASC, t.name ASC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, i64>(2)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (kind_str, name, count_i64) = row?;
+            let namespace: TagNamespace = kind_str.parse().map_err(|_| {
+                StorageError::InvalidRowData(format!("invalid tag namespace {kind_str:?}"))
+            })?;
+            out.push(TaxonomyCount {
+                namespace,
+                name,
+                count: usize::try_from(count_i64).unwrap_or(0),
+            });
+        }
+        Ok(out)
+    }
+
     fn build_query_sql(
         &self,
         query: &AssetQuery,
@@ -839,15 +1016,16 @@ impl LibraryDb {
         let mut bound: Vec<SqlValue> = Vec::new();
         let has_fts = query.text.as_deref().is_some_and(|t| !t.trim().is_empty()) && !disable_fts;
 
-        // Pre-resolve tag IDs once so SQLite uses direct covering index lookups without
-        // joining `tags` per candidate row.
-        let mut resolved_tags: Vec<String> = Vec::new();
+        // Pre-resolve included tag IDs once so SQLite uses direct covering index lookups.
+        let mut requested_included_count = 0_usize;
+        let mut resolved_included: Vec<String> = Vec::new();
         for (kind, names) in [
             ("collection", &query.collections),
             ("state", &query.states),
             ("user", &query.tags),
         ] {
             for name in names {
+                requested_included_count += 1;
                 let tag_id: Option<String> = self
                     .conn
                     .query_row(
@@ -856,10 +1034,36 @@ impl LibraryDb {
                         |row| row.get(0),
                     )
                     .optional()?;
-                let Some(tid) = tag_id else {
-                    return Ok(None);
-                };
-                resolved_tags.push(tid);
+                match (tag_id, query.tag_match_mode) {
+                    (Some(tid), _) => resolved_included.push(tid),
+                    (None, TagMatchMode::All) => return Ok(None),
+                    (None, TagMatchMode::Any) => {}
+                }
+            }
+        }
+        if requested_included_count > 0 && resolved_included.is_empty() {
+            return Ok(None);
+        }
+
+        // Pre-resolve excluded tag IDs (unknown tags simply exclude nothing).
+        let mut resolved_excluded: Vec<String> = Vec::new();
+        for (kind, names) in [
+            ("collection", &query.excluded_collections),
+            ("state", &query.excluded_states),
+            ("user", &query.excluded_tags),
+        ] {
+            for name in names {
+                if let Some(tid) = self
+                    .conn
+                    .query_row(
+                        "SELECT id FROM tags WHERE kind = ?1 AND name = ?2",
+                        params![kind, name],
+                        |row| row.get::<_, String>(0),
+                    )
+                    .optional()?
+                {
+                    resolved_excluded.push(tid);
+                }
             }
         }
 
@@ -868,7 +1072,17 @@ impl LibraryDb {
                     a.stack_id, a.variant_label, a.updated_at,
                     (SELECT ren.filename FROM renditions ren
                      WHERE ren.asset_id = a.id
-                     ORDER BY ren.is_primary DESC, ren.filename ASC LIMIT 1) AS primary_filename, ",
+                     ORDER BY ren.is_primary DESC, ren.filename ASC LIMIT 1) AS primary_filename,
+                    (SELECT ren.bytes FROM renditions ren
+                     WHERE ren.asset_id = a.id
+                     ORDER BY ren.is_primary DESC, ren.filename ASC LIMIT 1) AS primary_bytes,
+                    (SELECT ren.format FROM renditions ren
+                     WHERE ren.asset_id = a.id
+                     ORDER BY ren.is_primary DESC, ren.filename ASC LIMIT 1) AS primary_format,
+                    (SELECT COUNT(*) FROM renditions ren WHERE ren.asset_id = a.id) AS rendition_count,
+                    CASE WHEN a.stack_id IS NULL THEN 0
+                         ELSE (SELECT COUNT(*) FROM assets s WHERE s.stack_id = a.stack_id)
+                    END AS stack_member_count, ",
         );
         if has_fts {
             sql.push_str("snippet(search_fts, -1, '[', ']', '...', 12) AS snippet ");
@@ -885,6 +1099,11 @@ impl LibraryDb {
         }
 
         let mut clauses: Vec<String> = Vec::new();
+
+        if let Some(root_id) = query.root_id {
+            bound.push(SqlValue::Text(root_id.to_string()));
+            clauses.push(format!("f.root_id = ?{}", bound.len()));
+        }
 
         if let Some(ref raw_text) = query.text
             && !raw_text.trim().is_empty()
@@ -923,6 +1142,8 @@ impl LibraryDb {
                     bound.push(SqlValue::Text(trimmed.to_owned()));
                     clauses.push(format!("f.rel_path = ?{}", bound.len()));
                 }
+            } else if !query.include_subfolders {
+                clauses.push("f.rel_path = ''".to_owned());
             }
         }
 
@@ -930,12 +1151,58 @@ impl LibraryDb {
             clauses.push("a.stack_id IS NOT NULL".to_owned());
         }
 
-        for tid in resolved_tags {
+        if query.has_agent_notes {
+            clauses.push(
+                "EXISTS (SELECT 1 FROM agent_notes n \
+                         WHERE (n.entity_kind = 'asset' AND n.entity_id = a.id) \
+                            OR (a.stack_id IS NOT NULL AND n.entity_kind = 'stack' AND n.entity_id = a.stack_id))"
+                    .to_owned(),
+            );
+        }
+
+        if query.unassigned_or_inbox {
+            clauses.push(
+                "(NOT EXISTS (SELECT 1 FROM asset_tags at JOIN tags t ON t.id = at.tag_id WHERE at.asset_id = a.id AND t.kind = 'state') \
+                  AND (a.stack_id IS NULL OR NOT EXISTS (SELECT 1 FROM stack_tags st JOIN tags t ON t.id = st.tag_id WHERE st.stack_id = a.stack_id AND t.kind = 'state')) \
+                  OR EXISTS (SELECT 1 FROM asset_tags at JOIN tags t ON t.id = at.tag_id WHERE at.asset_id = a.id AND t.kind = 'state' AND t.name = 'inbox') \
+                  OR (a.stack_id IS NOT NULL AND EXISTS (SELECT 1 FROM stack_tags st JOIN tags t ON t.id = st.tag_id WHERE st.stack_id = a.stack_id AND t.kind = 'state' AND t.name = 'inbox')))"
+                    .to_owned(),
+            );
+        }
+
+        if let Some(max_bytes) = query.over_max_bytes {
+            let max_i64 = i64::try_from(max_bytes).unwrap_or(i64::MAX);
+            bound.push(SqlValue::Integer(max_i64));
+            let idx = bound.len();
+            clauses.push(format!(
+                "COALESCE((SELECT ren.bytes FROM renditions ren \
+                           WHERE ren.asset_id = a.id \
+                           ORDER BY ren.is_primary DESC, ren.filename ASC LIMIT 1), 0) > ?{idx}"
+            ));
+        }
+
+        if !resolved_included.is_empty() {
+            let mut tag_preds = Vec::with_capacity(resolved_included.len());
+            for tid in resolved_included {
+                bound.push(SqlValue::Text(tid));
+                let tid_idx = bound.len();
+                tag_preds.push(format!(
+                    "(EXISTS (SELECT 1 FROM asset_tags at WHERE at.tag_id = ?{tid_idx} AND at.asset_id = a.id) \
+                      OR (a.stack_id IS NOT NULL AND EXISTS (SELECT 1 FROM stack_tags st WHERE st.tag_id = ?{tid_idx} AND st.stack_id = a.stack_id)))"
+                ));
+            }
+            match query.tag_match_mode {
+                TagMatchMode::All => clauses.extend(tag_preds),
+                TagMatchMode::Any => clauses.push(format!("({})", tag_preds.join(" OR "))),
+            }
+        }
+
+        for tid in resolved_excluded {
             bound.push(SqlValue::Text(tid));
             let tid_idx = bound.len();
             clauses.push(format!(
-                "(EXISTS (SELECT 1 FROM asset_tags at WHERE at.tag_id = ?{tid_idx} AND at.asset_id = a.id) \
-                  OR (a.stack_id IS NOT NULL AND EXISTS (SELECT 1 FROM stack_tags st WHERE st.tag_id = ?{tid_idx} AND st.stack_id = a.stack_id)))"
+                "NOT (EXISTS (SELECT 1 FROM asset_tags at WHERE at.tag_id = ?{tid_idx} AND at.asset_id = a.id) \
+                      OR (a.stack_id IS NOT NULL AND EXISTS (SELECT 1 FROM stack_tags st WHERE st.tag_id = ?{tid_idx} AND st.stack_id = a.stack_id)))"
             ));
         }
 

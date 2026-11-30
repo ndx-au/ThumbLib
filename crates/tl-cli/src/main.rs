@@ -749,6 +749,7 @@ fn run_query(
         stacks_only,
         limit,
         offset: 0,
+        ..AssetQuery::default()
     }) {
         Ok(h) => h,
         Err(error) => return report_error(json, error.code(), &error),

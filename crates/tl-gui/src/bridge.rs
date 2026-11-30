@@ -4,9 +4,10 @@ use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 use tl_core::config::{AppConfig, AppPaths, ConfigError, SortOrder, UiPreferences};
+use tl_core::import::{ImportError, ImportOptions, ImportReport, import_folder};
 use tl_core::storage::{
-    AssetQuery, AssetQueryHit, LibraryDb, RootRecord, ShadowBackupReport, StorageError,
-    shadow_backup,
+    AssetQuery, AssetQueryHit, FolderCountSummary, LibraryDb, RootRecord, ShadowBackupReport,
+    StorageError, TaxonomyCount, shadow_backup,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,6 +53,8 @@ pub enum BridgeError {
     Config(#[from] ConfigError),
     #[error("storage error: {0}")]
     Storage(#[from] StorageError),
+    #[error("import error: {0}")]
+    Import(#[from] ImportError),
 }
 
 /// Pure-data snapshot returned by [`EngineBridge::load_snapshot`].
@@ -59,6 +62,8 @@ pub enum BridgeError {
 pub struct StudioSnapshot {
     pub total_assets: usize,
     pub roots: Vec<RootRecord>,
+    pub folder_counts: Vec<FolderCountSummary>,
+    pub taxonomy_counts: Vec<TaxonomyCount>,
     pub assets: Vec<AssetQueryHit>,
 }
 
@@ -114,10 +119,13 @@ impl EngineBridge {
         self.dirty = true;
     }
 
-    /// Persist updated UI preferences atomically to `config.json` via `craft-settings`/`craft-atomic`.
+    /// Persist updated UI preferences atomically to `config.json` via `craft-settings`/`craft-atomic`,
+    /// preserving any `watch_roots` or schema edits written to `config.json`.
     pub fn save_ui_preferences(&mut self, ui: UiPreferences) -> Result<(), BridgeError> {
-        self.config.ui = ui;
-        self.config.save(&self.paths)?;
+        let mut latest = AppConfig::load_or_create(&self.paths)?;
+        latest.ui = ui;
+        latest.save(&self.paths)?;
+        self.config = latest;
         Ok(())
     }
 
@@ -136,13 +144,60 @@ impl EngineBridge {
     ) -> Result<StudioSnapshot, BridgeError> {
         let total_assets = self.count_all_assets()?;
         let roots = self.db.list_roots()?;
+        let folder_counts = self.db.list_folder_counts()?;
+        let taxonomy_counts = self.db.list_taxonomy_counts()?;
         let mut assets = self.db.query_assets(query)?;
         sort_hits(&mut assets, sort_order);
         Ok(StudioSnapshot {
             total_assets,
             roots,
+            folder_counts,
+            taxonomy_counts,
             assets,
         })
+    }
+
+    /// Register a new Library Root in SQLite and `config.json`, then import its contents.
+    pub fn add_and_import_root(&mut self, abs_path: &Path) -> Result<ImportReport, BridgeError> {
+        let canonical = std::fs::canonicalize(abs_path).unwrap_or_else(|_| abs_path.to_owned());
+        self.db.add_root(Some(&self.paths), &canonical, None)?;
+        self.config = AppConfig::load_or_create(&self.paths)?;
+        let report = import_folder(
+            &mut self.db,
+            &self.paths,
+            &canonical,
+            ImportOptions {
+                parse_xmp: true,
+                dry_run: false,
+            },
+        )?;
+        self.dirty = true;
+        Ok(report)
+    }
+
+    /// Rescan/import a folder inside an existing Library Root.
+    pub fn import_folder(&mut self, folder_path: &Path) -> Result<ImportReport, BridgeError> {
+        let report = import_folder(
+            &mut self.db,
+            &self.paths,
+            folder_path,
+            ImportOptions {
+                parse_xmp: true,
+                dry_run: false,
+            },
+        )?;
+        self.dirty = true;
+        Ok(report)
+    }
+
+    /// Remove a Library Root from SQLite and `config.json` non-destructively (files on disk stay untouched).
+    pub fn remove_root(&mut self, abs_path: &Path) -> Result<bool, BridgeError> {
+        let removed = self.db.remove_root(Some(&self.paths), abs_path)?;
+        self.config = AppConfig::load_or_create(&self.paths)?;
+        if removed {
+            self.dirty = true;
+        }
+        Ok(removed)
     }
 
     /// Query assets using `AssetQuery` and apply the requested UI sort order.

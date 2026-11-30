@@ -11,6 +11,7 @@ pub mod bridge;
 pub mod keymap;
 pub mod platform;
 pub mod shell;
+pub mod sidebar;
 pub mod state;
 
 pub use app::{LaunchArgs, ThumbLibApp, run_app, run_cli};
@@ -18,6 +19,7 @@ pub use bridge::{EngineBridge, EngineMode, ShadowFlushOutcome, StudioSnapshot, S
 pub use keymap::{StudioAction, StudioKeymap};
 pub use platform::{DialogContinuation, FolderPicker, resolve_visuals, reveal_in_file_manager};
 pub use shell::StudioShell;
+pub use sidebar::{FolderTreeNode, build_folder_tree, filter_folder_tree};
 pub use state::{StudioCommand, StudioState, ToastItem, ToastLevel};
 
 #[cfg(test)]
@@ -125,7 +127,7 @@ mod tests {
 
         // Initial render includes Top Bar, Sidebar, Gallery, Inspector, and Status Bar.
         let texts = run_shell_frame(&ctx, &mut state, &mut bridge, Vec::new());
-        assert!(texts.iter().any(|t| t.contains("Library")));
+        assert!(texts.iter().any(|t| t.contains("Folders")));
         assert!(texts.iter().any(|t| t.contains("Gallery")));
         assert!(texts.iter().any(|t| t.contains("Inspector")));
         assert!(texts.iter().any(|t| t.contains("Engine: Standalone")));

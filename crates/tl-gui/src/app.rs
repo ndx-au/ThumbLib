@@ -52,10 +52,14 @@ impl ThumbLibApp {
 }
 
 impl eframe::App for ThumbLibApp {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         ui.ctx()
             .set_visuals(resolve_visuals(self.state.preferences.theme, None));
         StudioShell::show(ui, &mut self.state, &mut self.bridge);
+        self.state
+            .folder_picker
+            .dialogs_mut()
+            .show_pending(Some(frame));
     }
 
     fn on_exit(&mut self) {

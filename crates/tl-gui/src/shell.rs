@@ -31,6 +31,15 @@ impl StudioShell {
 
         let mut commands = Vec::new();
 
+        // Drain completed native folder-picker answers (craft-dialogs).
+        for (cont, maybe_path) in state.folder_picker.take_answers() {
+            if let (crate::platform::DialogContinuation::AddLibraryRoot, Some(path)) =
+                (cont, maybe_path)
+            {
+                commands.push(StudioCommand::AddLibraryRoot(path));
+            }
+        }
+
         // Collect keyboard actions via craft-keymap, respecting active text input focus.
         let typing = ctx.egui_wants_keyboard_input();
         for action in state.keymap.collect_frame_actions(&ctx, typing) {
@@ -191,15 +200,7 @@ impl StudioShell {
             .default_size(f32::from(state.preferences.sidebar_width))
             .size_range(180.0..=520.0)
             .show(ui, |ui| {
-                ui.heading("Library");
-                ui.separator();
-                if state.roots.is_empty() {
-                    ui.label("No library roots registered.");
-                } else {
-                    for root in &state.roots {
-                        ui.label(&root.label);
-                    }
-                }
+                crate::sidebar::show_sidebar_contents(ui, state, commands);
             });
         let width_u16 = resp.response.rect.width().round().clamp(180.0, 520.0) as u16;
         if width_u16.abs_diff(state.preferences.sidebar_width) >= 2 {
