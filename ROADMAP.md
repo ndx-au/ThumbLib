@@ -1,10 +1,10 @@
 # Roadmap
 
 **Authoritative PRD:** [PRD.md](PRD.md) (Version 1.0 Draft — ThumbLib `tl`)  
-**Plan revision:** `2026-11-30` (initial translation of `PRD.md` into milestones and phases)  
+**Plan revision:** `2026-11-30` (`P00` workslices composed and mapped)  
 **Destination repository:** `ndx-au/ThumbLib` (default branch `main`)
 
-Keep live execution state, test transcripts, known-bad control results, and phase-exit evidence on the mapped GitHub issues. Track derived reconciliation state in `ROADMAP.state.json` once `P00` workslice issues exist.
+Keep live execution state, test transcripts, known-bad control results, and phase-exit evidence on the mapped GitHub issues. Derived reconciliation state is tracked in [ROADMAP.state.json](ROADMAP.state.json).
 
 ## Hierarchy & Phase Map
 
@@ -91,12 +91,19 @@ Keep live execution state, test transcripts, known-bad control results, and phas
   - **PRD requirements covered:** §1 (workspace & `craft-libs` principle), §2 (domain model types: ULID IDs, roots, folders, assets, renditions, stacks, typed tag namespaces, custom field definitions), §3.1–§3.2 (sidecar schema v1 JSON contract, portability/relative-path invariant, primary rendition priority rules, resolving canonical rendition `role` vs `is_primary` naming), §3.3 (cross-platform config/cache directory resolution and overrides), §4.1 (`craft-libs` + `egui` 0.37 + `egui_ltreeview` build compatibility), §9 (workspace lints: `unsafe_code = "forbid"`, zero `unwrap`/`expect`/`panic` policy, bounded JSON deserialization).
   - **Exclusions:** SQLite storage engine, FTS5 indexing, `.xmp`/EXIF ingestion, CLI business commands, GUI panels/rendering, preview decoding, and daemon HTTP/MCP endpoints (deferred to `P01`–`P04`).
 - **Exit gates:**
-  1. **Workspace & CI green:** `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo test --workspace` pass locally and in GitHub Actions on `linux-ci` (`ndx-linux`), including compiling the pinned `storytold/craft-libs` dependencies (`craft-ui`, `craft-settings`, `craft-atomic`, `craft-platform`, `craft-keymap`, `craft-quit`) and an `egui_ltreeview` compile/layout smoke test. *Known-bad control:* Introduce a deliberate `unwrap()` or `unsafe` block (or invalid lint violation) in a temporary check branch/fixture and confirm the CI/clippy gate fails as expected.
-  2. **Sidecar v1 contract & portability enforcement:** Golden round-trip tests pass for both `<stem>.tl.json` and `<stack_slug>.tlstack.json` (including PRD §3.1 example payload) with atomic write-temp-fsync-rename via `craft-atomic`, bounded parser limits, and strict rejection of absolute or parent-escaping (`..`) rendition paths. *Known-bad control:* Feed sidecar fixtures containing an absolute path (`/tmp/a.png`, `C:\a.png`), path traversal (`../escape.png`), unknown `schema_version`, and oversized/deeply nested JSON; confirm structured rejection with zero panics.
-  3. **Isolated path & config resolution:** Config/DB/cache path resolution respects `--config-dir`, `THUMBLIB_CONFIG_DIR`, and OS defaults without writing outside the configured directory; `config.json` round-trips cleanly via `craft-settings` + `craft-atomic`. *Known-bad control:* Pass a read-only/unwritable `--config-dir` and malformed `config.json`; confirm clear error return and no fallback writes into `$HOME`.
-  4. **ADRs recorded:** Architecture decisions for `craft-libs` pinning/patches, canonical sidecar v1 schema enums (`role` / `is_primary` / CLI naming), and workspace crate boundaries are committed under `docs/decisions/`.
+  1. **Workspace & CI green (Owner: `P00-S04`, local foundation `P00-S01`, independent exit review `P00-S05`):** `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo test --workspace` pass locally and in GitHub Actions on `linux-ci` (`ndx-linux`), including compiling the pinned `storytold/craft-libs` dependencies (`craft-ui`, `craft-settings`, `craft-atomic`, `craft-platform`, `craft-keymap`, `craft-quit`) and an `egui_ltreeview` compile/layout smoke test. *Known-bad control:* Introduce a deliberate `unwrap()` or `unsafe` block (or invalid lint violation) in a temporary check branch/fixture and confirm the CI/clippy gate fails as expected.
+  2. **Sidecar v1 contract & portability enforcement (Owner: `P00-S03`, independent exit review `P00-S05`):** Golden round-trip tests pass for both `<stem>.tl.json` and `<stack_slug>.tlstack.json` (including PRD §3.1 example payload) with atomic write-temp-fsync-rename via `craft-atomic`, bounded parser limits, and strict rejection of absolute or parent-escaping (`..`) rendition paths. *Known-bad control:* Feed sidecar fixtures containing an absolute path (`/tmp/a.png`, `C:\a.png`), path traversal (`../escape.png`), unknown `schema_version`, and oversized/deeply nested JSON; confirm structured rejection with zero panics.
+  3. **Isolated path & config resolution (Owner: `P00-S02`, independent exit review `P00-S05`):** Config/DB/cache path resolution respects `--config-dir`, `THUMBLIB_CONFIG_DIR`, and OS defaults without writing outside the configured directory; `config.json` round-trips cleanly via `craft-settings` + `craft-atomic`. *Known-bad control:* Pass a read-only/unwritable `--config-dir` and malformed `config.json`; confirm clear error return and no fallback writes into `$HOME`.
+  4. **ADRs recorded (Owners: `P00-S01` ADR-0001 & `P00-S03` ADR-0002, audit in `P00-S05`):** Architecture decisions for `craft-libs` pinning/patches, canonical sidecar v1 schema enums (`role` / `is_primary` / CLI naming), and workspace crate boundaries are committed under `docs/decisions/`.
 - **Workslice mappings:**
-  - *Not yet composed.* Compose `P00-S01`..`P00-Snn` at `P00` phase entry using `.agents/skills/ndx-compose-workslices/SKILL.md`, open issues on `ndx-au/ThumbLib`, map every exit gate to an owning slice, and create `ROADMAP.state.json`.
+
+  | Slice ID | Issue | Dependencies | Assigned Gates / Role |
+  | --- | --- | --- | --- |
+  | `P00-S01` | [#1 — Scaffold Cargo workspace, lint policy, and craft-libs + egui_ltreeview pin](https://github.com/ndx-au/ThumbLib/issues/1) | None | Exit Gate 1 (local foundation), Exit Gate 4 (`ADR-0001`) |
+  | `P00-S02` | [#2 — Implement cross-platform config/cache path resolution and atomic config.json persistence](https://github.com/ndx-au/ThumbLib/issues/2) | `P00-S01` ([#1](https://github.com/ndx-au/ThumbLib/issues/1)) | Exit Gate 3 |
+  | `P00-S03` | [#3 — Define domain model and v1 sidecar codecs (*.tl.json, *.tlstack.json) with portability & bounded parsing](https://github.com/ndx-au/ThumbLib/issues/3) | `P00-S01` ([#1](https://github.com/ndx-au/ThumbLib/issues/1)) | Exit Gate 2, Exit Gate 4 (`ADR-0002`) |
+  | `P00-S04` | [#4 — Configure Linux CI workflow on linux-ci (ndx-linux) and verify runner access](https://github.com/ndx-au/ThumbLib/issues/4) | `P00-S01` ([#1](https://github.com/ndx-au/ThumbLib/issues/1)) | Exit Gate 1 (`linux-ci` / `ndx-linux`) |
+  | `P00-S05` | [#5 — Run P00 integrated phase-exit verification and independent gate review](https://github.com/ndx-au/ThumbLib/issues/5) | `P00-S01` ([#1](https://github.com/ndx-au/ThumbLib/issues/1)), `P00-S02` ([#2](https://github.com/ndx-au/ThumbLib/issues/2)), `P00-S03` ([#3](https://github.com/ndx-au/ThumbLib/issues/3)), `P00-S04` ([#4](https://github.com/ndx-au/ThumbLib/issues/4)) | Integrated `P00` Phase-Exit Gate (independent reproduction of Gates 1–4) |
 
 ---
 

@@ -1,0 +1,182 @@
+{
+  "schema_version": 1,
+  "repository": "ndx-au/ThumbLib",
+  "default_branch": "main",
+  "roadmap_path": "ROADMAP.md",
+  "roadmap_sha256": "51086ddf6457b97d111b0a377bf8fd142176a01e37584202e185f271919683a2",
+  "reconciled_at_utc": "2026-11-30T01:51:42Z",
+  "fetch_complete": true,
+  "anomalies": {
+    "missing_mappings": [],
+    "closures_lacking_evidence": [],
+    "closures_not_planned": []
+  },
+  "phases": [
+    {
+      "phase_id": "P00",
+      "milestone_id": "M0",
+      "title": "Workspace Bootstrap, Ecosystem Pinning & Domain Contracts",
+      "status": "in_progress",
+      "complete": false,
+      "required_slices": [
+        "P00-S01",
+        "P00-S02",
+        "P00-S03",
+        "P00-S04",
+        "P00-S05"
+      ],
+      "slices": [
+        {
+          "slice_id": "P00-S01",
+          "issue_number": 1,
+          "issue_url": "https://github.com/ndx-au/ThumbLib/issues/1",
+          "title": "[P00-S01] Scaffold Cargo workspace, lint policy, and craft-libs + egui_ltreeview pin",
+          "dependencies": [],
+          "assigned_gates": [
+            "Exit Gate 1 (local foundation)",
+            "Exit Gate 4 (ADR-0001)"
+          ],
+          "observed_state": "OPEN",
+          "state_reason": null,
+          "updated_at": "2026-11-30T01:48:50Z",
+          "comment_count": 0,
+          "evidence_links": [],
+          "blocking_evidence_links": [],
+          "flags": []
+        },
+        {
+          "slice_id": "P00-S02",
+          "issue_number": 2,
+          "issue_url": "https://github.com/ndx-au/ThumbLib/issues/2",
+          "title": "[P00-S02] Implement cross-platform config/cache path resolution and atomic config.json persistence",
+          "dependencies": [
+            "P00-S01"
+          ],
+          "assigned_gates": [
+            "Exit Gate 3"
+          ],
+          "observed_state": "OPEN",
+          "state_reason": null,
+          "updated_at": "2026-11-30T01:49:17Z",
+          "comment_count": 0,
+          "evidence_links": [],
+          "blocking_evidence_links": [],
+          "flags": []
+        },
+        {
+          "slice_id": "P00-S03",
+          "issue_number": 3,
+          "issue_url": "https://github.com/ndx-au/ThumbLib/issues/3",
+          "title": "[P00-S03] Define domain model and v1 sidecar codecs (*.tl.json, *.tlstack.json) with portability & bounded parsing",
+          "dependencies": [
+            "P00-S01"
+          ],
+          "assigned_gates": [
+            "Exit Gate 2",
+            "Exit Gate 4 (ADR-0002)"
+          ],
+          "observed_state": "OPEN",
+          "state_reason": null,
+          "updated_at": "2026-11-30T01:49:40Z",
+          "comment_count": 0,
+          "evidence_links": [],
+          "blocking_evidence_links": [],
+          "flags": []
+        },
+        {
+          "slice_id": "P00-S04",
+          "issue_number": 4,
+          "issue_url": "https://github.com/ndx-au/ThumbLib/issues/4",
+          "title": "[P00-S04] Configure Linux CI workflow on linux-ci (ndx-linux) and verify runner access",
+          "dependencies": [
+            "P00-S01"
+          ],
+          "assigned_gates": [
+            "Exit Gate 1 (linux-ci / ndx-linux)"
+          ],
+          "observed_state": "OPEN",
+          "state_reason": null,
+          "updated_at": "2026-11-30T01:49:57Z",
+          "comment_count": 0,
+          "evidence_links": [],
+          "blocking_evidence_links": [],
+          "flags": []
+        },
+        {
+          "slice_id": "P00-S05",
+          "issue_number": 5,
+          "issue_url": "https://github.com/ndx-au/ThumbLib/issues/5",
+          "title": "[P00-S05] Run P00 integrated phase-exit verification and independent gate review",
+          "dependencies": [
+            "P00-S01",
+            "P00-S02",
+            "P00-S03",
+            "P00-S04"
+          ],
+          "assigned_gates": [
+            "Integrated P00 Phase-Exit Gate"
+          ],
+          "observed_state": "OPEN",
+          "state_reason": null,
+          "updated_at": "2026-11-30T01:50:18Z",
+          "comment_count": 0,
+          "evidence_links": [],
+          "blocking_evidence_links": [],
+          "flags": []
+        }
+      ],
+      "earliest_eligible_slice": "P00-S01",
+      "phase_exit_evidence_links": []
+    },
+    {
+      "phase_id": "P01",
+      "milestone_id": "M0",
+      "title": "Core Engine, Dual-Redundant Storage, Import & Headless CLI (tl-core, tl-cli)",
+      "status": "unplanned",
+      "complete": false,
+      "required_slices": [],
+      "slices": [],
+      "phase_exit_evidence_links": []
+    },
+    {
+      "phase_id": "P02",
+      "milestone_id": "M1",
+      "title": "Desktop GUI MVP (tl-gui)",
+      "status": "unplanned",
+      "complete": false,
+      "required_slices": [],
+      "slices": [],
+      "phase_exit_evidence_links": []
+    },
+    {
+      "phase_id": "P03",
+      "milestone_id": "M1",
+      "title": "Preview Pipeline, Full Format Support, Built-in Image Ops, PhotoCraft & Live Watcher",
+      "status": "unplanned",
+      "complete": false,
+      "required_slices": [],
+      "slices": [],
+      "phase_exit_evidence_links": []
+    },
+    {
+      "phase_id": "P04",
+      "milestone_id": "M2",
+      "title": "Local Daemon, Loopback REST/SSE API, MCP Server & Companion Agent Skill (tl-daemon, tl-mcp)",
+      "status": "unplanned",
+      "complete": false,
+      "required_slices": [],
+      "slices": [],
+      "phase_exit_evidence_links": []
+    },
+    {
+      "phase_id": "P05",
+      "milestone_id": "M3",
+      "title": "Cross-Platform Qualification, Polish & Release Packaging",
+      "status": "unplanned",
+      "complete": false,
+      "required_slices": [],
+      "slices": [],
+      "phase_exit_evidence_links": []
+    }
+  ]
+}
