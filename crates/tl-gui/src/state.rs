@@ -266,7 +266,13 @@ impl StudioState {
             keymap: StudioKeymap::new(platform),
             folder_picker: FolderPicker::new(),
             clipboard: Box::new(SystemClipboard::new()),
-            previews: PreviewCache::default(),
+            previews: PreviewCache::with_disk_cache(
+                crate::preview::DEFAULT_TEXTURE_LRU_CAPACITY,
+                std::sync::Arc::new(tl_core::preview::DiskPreviewCache::new(
+                    bridge.paths().preview_cache.clone(),
+                    bridge.config().cache.quota_bytes,
+                )),
+            ),
             last_copied_text: None,
             close_guard: None,
             quit_completed: false,

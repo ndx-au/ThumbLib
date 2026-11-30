@@ -9,13 +9,28 @@ publish = false
 [lints]
 workspace = true
 
+[features]
+default = ["modern-heif"]
+modern-avif = ["dep:craft-image-codecs"]
+modern-heif = ["dep:craft-heif"]
+
 [dependencies]
+craft-affinity.workspace = true
 craft-atomic.workspace = true
+craft-doc.workspace = true
 craft-docpath.workspace = true
+craft-heif = { workspace = true, optional = true }
+craft-image-codecs = { workspace = true, features = ["avif", "avif-decode"], optional = true }
+craft-jxl.workspace = true
+craft-kra.workspace = true
+craft-psd.workspace = true
 craft-settings.workspace = true
+craft-svg.workspace = true
 blake3 = { version = "1.8", default-features = false, features = ["std", "pure"] }
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "serde", "std"] }
 dirs = "7"
+flate2.workspace = true
+image.workspace = true
 rusqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -24,4 +39,7 @@ thiserror.workspace = true
 ulid = { version = "1", features = ["serde"] }
 
 [dev-dependencies]
+craft-affinity = { git = "https://github.com/storytold/craft-libs", rev = "f9371995bc583827e4c7c48a3c83f605d0db7fc8", features = ["synth"] }
+craft-heif = { git = "https://github.com/storytold/craft-libs", rev = "f9371995bc583827e4c7c48a3c83f605d0db7fc8", features = ["test-support"] }
 tempfile.workspace = true
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }

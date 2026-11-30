@@ -152,6 +152,7 @@ impl Default for ShadowSettings {
 #[serde(default)]
 pub struct CacheSettings {
     pub directory: Option<PathBuf>,
+    #[serde(alias = "preview_cache_max_bytes")]
     pub quota_bytes: u64,
 }
 

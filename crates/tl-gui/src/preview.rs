@@ -1,123 +1,23 @@
-//! Bounded Common Raster preview decoder (`image` crate with explicit byte/dimension limits),
-//! bounded background worker pool (`max(1, num_cpus - 1)`), and LRU `egui::TextureHandle` cache.
+//! Multi-format preview worker pool (`max(1, num_cpus - 1)`), content-addressed two-tier
+//! WebP disk cache integration (`tl-core::preview::DiskPreviewCache`), and in-memory LRU
+//! `egui::TextureHandle` cache.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
 use egui::{ColorImage, Context, TextureHandle, TextureOptions};
-use image::imageops::FilterType;
-use image::{ImageReader, Limits};
-use thiserror::Error;
 
-/// Maximum raw file size allowed for preview decoding (64 MiB).
-pub const MAX_PREVIEW_SOURCE_BYTES: u64 = 64 * 1024 * 1024;
-/// Maximum pixel width or height allowed before rejecting a header bomb.
-pub const MAX_PREVIEW_DIMENSION: u32 = 16_384;
-/// Maximum decoded pixel allocation budget enforced via `image::Limits` (128 MiB).
-pub const MAX_PREVIEW_ALLOC_BYTES: u64 = 128 * 1024 * 1024;
-/// Default grid thumbnail long-edge limit (PRD §5.2).
-pub const GRID_PREVIEW_MAX_EDGE: u32 = 512;
+pub use tl_core::preview::{
+    DecodedRgba, DiskPreviewCache, GRID_PREVIEW_MAX_EDGE, MAX_PREVIEW_ALLOC_BYTES,
+    MAX_PREVIEW_DIMENSION, MAX_PREVIEW_SOURCE_BYTES, MEDIUM_PREVIEW_MAX_EDGE, PreviewError,
+    PreviewTier, decode_bounded_rgba,
+};
+
 /// Default in-memory LRU texture capacity.
 pub const DEFAULT_TEXTURE_LRU_CAPACITY: usize = 256;
-
-#[derive(Debug, Error, Clone)]
-pub enum PreviewError {
-    #[error("file not found or unreadable ({path}): {message}")]
-    Io { path: PathBuf, message: String },
-    #[error("file exceeds {MAX_PREVIEW_SOURCE_BYTES} byte decode budget ({bytes} bytes)")]
-    FileTooLarge { bytes: u64 },
-    #[error("image dimensions {width}x{height} exceed {MAX_PREVIEW_DIMENSION}px safety limit")]
-    DimensionsTooLarge { width: u32, height: u32 },
-    #[error("image decode failed: {0}")]
-    Decode(String),
-}
-
-#[derive(Debug, Clone)]
-pub struct DecodedRgba {
-    pub width: u32,
-    pub height: u32,
-    pub rgba: Vec<u8>,
-}
-
-/// Decode a Common Raster image (PNG, JPEG, GIF, BMP, TIFF, TGA, ICO, WebP) with strict
-/// file-size, pixel-dimension, and memory-allocation budgets. Never panics on corrupt or
-/// hostile inputs.
-pub fn decode_bounded_rgba(
-    path: &Path,
-    max_edge: Option<u32>,
-) -> Result<DecodedRgba, PreviewError> {
-    let meta = fs::metadata(path).map_err(|e| PreviewError::Io {
-        path: path.to_owned(),
-        message: e.to_string(),
-    })?;
-    if meta.len() == 0 {
-        return Err(PreviewError::Decode("empty (0-byte) image file".to_owned()));
-    }
-    if meta.len() > MAX_PREVIEW_SOURCE_BYTES {
-        return Err(PreviewError::FileTooLarge { bytes: meta.len() });
-    }
-
-    let mut reader = ImageReader::open(path)
-        .map_err(|e| PreviewError::Io {
-            path: path.to_owned(),
-            message: e.to_string(),
-        })?
-        .with_guessed_format()
-        .map_err(|e| PreviewError::Decode(e.to_string()))?;
-
-    let mut limits = Limits::default();
-    limits.max_image_width = Some(MAX_PREVIEW_DIMENSION);
-    limits.max_image_height = Some(MAX_PREVIEW_DIMENSION);
-    limits.max_alloc = Some(MAX_PREVIEW_ALLOC_BYTES);
-    reader.limits(limits);
-
-    let (w, h) = reader
-        .into_dimensions()
-        .map_err(|e| PreviewError::Decode(e.to_string()))?;
-    if w == 0 || h == 0 {
-        return Err(PreviewError::Decode("zero-sized image".to_owned()));
-    }
-    if w > MAX_PREVIEW_DIMENSION || h > MAX_PREVIEW_DIMENSION {
-        return Err(PreviewError::DimensionsTooLarge {
-            width: w,
-            height: h,
-        });
-    }
-
-    // Re-open with the same strict limits to decode pixels cleanly.
-    let mut reader = ImageReader::open(path)
-        .map_err(|e| PreviewError::Io {
-            path: path.to_owned(),
-            message: e.to_string(),
-        })?
-        .with_guessed_format()
-        .map_err(|e| PreviewError::Decode(e.to_string()))?;
-    let mut limits = Limits::default();
-    limits.max_image_width = Some(MAX_PREVIEW_DIMENSION);
-    limits.max_image_height = Some(MAX_PREVIEW_DIMENSION);
-    limits.max_alloc = Some(MAX_PREVIEW_ALLOC_BYTES);
-    reader.limits(limits);
-
-    let img = reader
-        .decode()
-        .map_err(|e| PreviewError::Decode(e.to_string()))?;
-    let resized = match max_edge {
-        Some(edge) if img.width() > edge || img.height() > edge => {
-            img.resize(edge, edge, FilterType::Triangle)
-        }
-        _ => img,
-    };
-    let rgba = resized.to_rgba8();
-    Ok(DecodedRgba {
-        width: rgba.width(),
-        height: rgba.height(),
-        rgba: rgba.into_raw(),
-    })
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct PreviewKey {
@@ -145,9 +45,11 @@ pub enum CachedPreview {
     Failed(String),
 }
 
-/// Bounded worker pool (`max(1, num_cpus - 1)`) + in-memory LRU texture cache.
+/// Bounded worker pool (`max(1, num_cpus - 1)`) + two-tier WebP disk cache +
+/// in-memory LRU `egui::TextureHandle` cache.
 pub struct PreviewCache {
     worker_count: usize,
+    disk_cache: Option<Arc<DiskPreviewCache>>,
     job_tx: Option<Sender<DecodeJob>>,
     result_rx: Receiver<DecodeResult>,
     _workers: Vec<JoinHandle<()>>,
@@ -166,15 +68,29 @@ impl Default for PreviewCache {
 }
 
 impl PreviewCache {
-    /// Create a preview cache with `max(1, num_cpus - 1)` background worker threads.
+    /// Create a preview cache with `max(1, num_cpus - 1)` background worker threads
+    /// and no persistent disk cache.
     pub fn new(capacity: usize) -> Self {
-        let worker_count = thread::available_parallelism()
-            .map(|n| n.get().saturating_sub(1).max(1))
-            .unwrap_or(1);
-        Self::with_workers(capacity.max(8), worker_count)
+        let worker_count = default_worker_count();
+        Self::with_workers_and_disk_cache(capacity.max(8), worker_count, None)
+    }
+
+    /// Create a preview cache backed by `<cache_dir>/previews/` two-tier WebP disk cache
+    /// with `max(1, num_cpus - 1)` background worker threads.
+    pub fn with_disk_cache(capacity: usize, disk_cache: Arc<DiskPreviewCache>) -> Self {
+        let worker_count = default_worker_count();
+        Self::with_workers_and_disk_cache(capacity.max(8), worker_count, Some(disk_cache))
     }
 
     pub fn with_workers(capacity: usize, worker_count: usize) -> Self {
+        Self::with_workers_and_disk_cache(capacity, worker_count, None)
+    }
+
+    pub fn with_workers_and_disk_cache(
+        capacity: usize,
+        worker_count: usize,
+        disk_cache: Option<Arc<DiskPreviewCache>>,
+    ) -> Self {
         let worker_count = worker_count.max(1);
         let (job_tx, job_rx) = mpsc::channel::<DecodeJob>();
         let (result_tx, result_rx) = mpsc::channel::<DecodeResult>();
@@ -184,6 +100,7 @@ impl PreviewCache {
         for idx in 0..worker_count {
             let rx = Arc::clone(&shared_rx);
             let tx = result_tx.clone();
+            let disk = disk_cache.clone();
             if let Ok(handle) = thread::Builder::new()
                 .name(format!("tl-preview-{idx}"))
                 .spawn(move || {
@@ -197,7 +114,8 @@ impl PreviewCache {
                         let Ok(job) = job else {
                             break;
                         };
-                        let outcome = decode_bounded_rgba(&job.key.path, job.key.max_edge);
+                        let outcome =
+                            decode_via_cache(disk.as_deref(), &job.key.path, job.key.max_edge);
                         if tx
                             .send(DecodeResult {
                                 key: job.key,
@@ -216,6 +134,7 @@ impl PreviewCache {
 
         Self {
             worker_count,
+            disk_cache,
             job_tx: Some(job_tx),
             result_rx,
             _workers: workers,
@@ -232,6 +151,10 @@ impl PreviewCache {
         self.worker_count
     }
 
+    pub fn disk_cache(&self) -> Option<&Arc<DiskPreviewCache>> {
+        self.disk_cache.as_ref()
+    }
+
     pub fn total_enqueued(&self) -> usize {
         self.total_enqueued
     }
@@ -246,6 +169,14 @@ impl PreviewCache {
 
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
+    }
+
+    /// Evict any in-memory GPU textures for `path` so the next render re-decodes fresh pixels
+    /// (used after image ops or live watcher save-back).
+    pub fn invalidate_path(&mut self, path: &Path) {
+        self.entries.retain(|k, _| k.path != path);
+        self.lru_order.retain(|k| k.path != path);
+        self.in_flight.retain(|k| k.path != path);
     }
 
     /// Look up or enqueue a preview decode for `(path, max_edge)`.
@@ -283,7 +214,7 @@ impl PreviewCache {
             max_edge,
         };
         if !matches!(self.entries.get(&key), Some(CachedPreview::Ready { .. })) {
-            let outcome = decode_bounded_rgba(path, max_edge);
+            let outcome = decode_via_cache(self.disk_cache.as_deref(), path, max_edge);
             self.apply_decode_result(ctx, key.clone(), outcome, TextureOptions::LINEAR);
         }
         self.entries.get(&key).unwrap_or(&CachedPreview::Loading)
@@ -369,4 +300,23 @@ impl Drop for PreviewCache {
         // Close channel so worker threads exit cleanly.
         self.job_tx.take();
     }
+}
+
+fn default_worker_count() -> usize {
+    thread::available_parallelism()
+        .map(|n| n.get().saturating_sub(1).max(1))
+        .unwrap_or(1)
+}
+
+fn decode_via_cache(
+    disk_cache: Option<&DiskPreviewCache>,
+    path: &Path,
+    max_edge: Option<u32>,
+) -> Result<DecodedRgba, PreviewError> {
+    if let (Some(cache), Some(tier)) = (disk_cache, PreviewTier::from_max_edge(max_edge)) {
+        return cache
+            .get_or_generate_for_path(path, tier)
+            .map(|entry| entry.decoded);
+    }
+    decode_bounded_rgba(path, max_edge)
 }

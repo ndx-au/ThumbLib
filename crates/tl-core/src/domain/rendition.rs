@@ -81,9 +81,9 @@ impl RenditionFormat {
             "tga" => Self::Tga,
             "ico" => Self::Ico,
             "pcraft" => Self::Pcraft,
-            "psd" => Self::Psd,
-            "kra" => Self::Kra,
-            "af" | "afphoto" | "afdesign" => Self::Af,
+            "psd" | "psb" => Self::Psd,
+            "kra" | "krz" => Self::Kra,
+            "af" | "afphoto" | "afdesign" | "afpub" => Self::Af,
             _ => return None,
         })
     }
