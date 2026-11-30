@@ -5,6 +5,7 @@
 
 //! The headless ThumbLib engine and portable data contracts.
 
+pub mod bench;
 pub mod config;
 pub mod domain;
 pub mod import;

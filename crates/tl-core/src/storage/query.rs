@@ -1,5 +1,6 @@
 //! Indexed filter + FTS5 query engine and asset/stack lookup APIs.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
@@ -136,8 +137,57 @@ pub struct QueryPlanRow {
 impl LibraryDb {
     /// Run a structured filter + FTS5 query against SQLite.
     pub fn query_assets(&self, query: &AssetQuery) -> Result<Vec<AssetQueryHit>, StorageError> {
-        let (sql, bound) = self.build_query_sql(query, false)?;
-        let mut stmt = self.conn.prepare(&sql)?;
+        let Some((sql, bound)) = self.build_query_sql(query, false)? else {
+            return Ok(Vec::new());
+        };
+        self.execute_query_rows(&sql, &bound)
+    }
+
+    /// Inspect the SQLite `EXPLAIN QUERY PLAN` for a given `AssetQuery`.
+    pub fn explain_query_plan(
+        &self,
+        query: &AssetQuery,
+    ) -> Result<Vec<QueryPlanRow>, StorageError> {
+        let Some((sql, bound)) = self.build_query_sql(query, false)? else {
+            return Ok(Vec::new());
+        };
+        let explain_sql = format!("EXPLAIN QUERY PLAN {sql}");
+        let mut stmt = self.conn.prepare(&explain_sql)?;
+        let rows = stmt.query_map(params_from_iter(bound.iter()), |row| {
+            Ok(QueryPlanRow {
+                id: row.get(0)?,
+                parent: row.get(1)?,
+                notused: row.get(2)?,
+                detail: row.get(3)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    fn execute_query_rows(
+        &self,
+        sql: &str,
+        bound: &[SqlValue],
+    ) -> Result<Vec<AssetQueryHit>, StorageError> {
+        struct RawHit {
+            asset_id: AssetId,
+            stem: String,
+            title: Option<String>,
+            root_abs: String,
+            folder_rel_str: String,
+            sidecar_rel_str: String,
+            stack_id: Option<StackId>,
+            variant_label: Option<String>,
+            updated_at_str: String,
+            primary_filename: Option<String>,
+            snippet: Option<String>,
+        }
+
+        let mut stmt = self.conn.prepare(sql)?;
         let mut raw_rows = Vec::new();
         let mapped = stmt.query_map(params_from_iter(bound.iter()), |row| {
             Ok((
@@ -155,85 +205,255 @@ impl LibraryDb {
             ))
         })?;
         for row in mapped {
-            raw_rows.push(row?);
-        }
-
-        let mut hits = Vec::with_capacity(raw_rows.len());
-        for (
-            asset_id_str,
-            stem,
-            title,
-            root_abs,
-            folder_rel_str,
-            sidecar_rel_str,
-            stack_id_str,
-            variant_label,
-            updated_at_str,
-            primary_filename,
-            snippet,
-        ) in raw_rows
-        {
+            let (
+                asset_id_str,
+                stem,
+                title,
+                root_abs,
+                folder_rel_str,
+                sidecar_rel_str,
+                stack_id_str,
+                variant_label,
+                updated_at_str,
+                primary_filename,
+                snippet,
+            ) = row?;
             let asset_id: AssetId = asset_id_str.parse().map_err(|_| {
                 StorageError::InvalidRowData(format!("invalid asset_id {asset_id_str:?}"))
             })?;
-            let folder: RelFolderPath = folder_rel_str.parse()?;
-            let sidecar_rel_path: RelFilePath = sidecar_rel_str.parse()?;
             let stack_id = match stack_id_str {
                 Some(s) => Some(s.parse().map_err(|_| {
                     StorageError::InvalidRowData(format!("invalid stack_id {s:?}"))
                 })?),
                 None => None,
             };
-            let updated_at = parse_rfc3339_utc(&updated_at_str)?;
-            let primary_rel_path: RelFilePath = primary_filename
-                .as_deref()
-                .unwrap_or(sidecar_rel_path.as_str())
-                .parse()?;
-            let folder_dir = folder.under(Path::new(&root_abs));
-            let primary_path = primary_rel_path.under(&folder_dir);
-
-            let (tags, custom_fields) = self.effective_metadata(asset_id, stack_id)?;
-            let state = tags.state.first().cloned();
-
-            hits.push(AssetQueryHit {
+            raw_rows.push(RawHit {
                 asset_id,
                 stem,
                 title,
+                root_abs,
+                folder_rel_str,
+                sidecar_rel_str,
+                stack_id,
+                variant_label,
+                updated_at_str,
+                primary_filename,
+                snippet,
+            });
+        }
+
+        if raw_rows.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        // Batch-load tags and custom fields for the matched page (avoids N+1 queries).
+        let asset_ids: Vec<String> = raw_rows.iter().map(|r| r.asset_id.to_string()).collect();
+        let mut stack_ids: Vec<String> = raw_rows
+            .iter()
+            .filter_map(|r| r.stack_id.map(|s| s.to_string()))
+            .collect();
+        stack_ids.sort();
+        stack_ids.dedup();
+
+        let asset_tags_map = self.batch_load_asset_tags(&asset_ids)?;
+        let stack_tags_map = self.batch_load_stack_tags(&stack_ids)?;
+        let asset_fields_map = self.batch_load_custom_fields(EntityKind::Asset, &asset_ids)?;
+        let stack_fields_map = self.batch_load_custom_fields(EntityKind::Stack, &stack_ids)?;
+
+        let mut hits = Vec::with_capacity(raw_rows.len());
+        for row in raw_rows {
+            let folder: RelFolderPath = row.folder_rel_str.parse()?;
+            let sidecar_rel_path: RelFilePath = row.sidecar_rel_str.parse()?;
+            let updated_at = parse_rfc3339_utc(&row.updated_at_str)?;
+            let primary_rel_path: RelFilePath = row
+                .primary_filename
+                .as_deref()
+                .unwrap_or(sidecar_rel_path.as_str())
+                .parse()?;
+            let folder_dir = folder.under(Path::new(&row.root_abs));
+            let primary_path = primary_rel_path.under(&folder_dir);
+
+            let aid_key = row.asset_id.to_string();
+            let own_tags = asset_tags_map.get(&aid_key).cloned().unwrap_or_default();
+            let own_fields = asset_fields_map.get(&aid_key).cloned().unwrap_or_default();
+            let (tags, custom_fields) = if let Some(sid) = row.stack_id {
+                let sid_key = sid.to_string();
+                let mut merged_tags = stack_tags_map.get(&sid_key).cloned().unwrap_or_default();
+                for u in own_tags.user {
+                    if !merged_tags.user.contains(&u) {
+                        merged_tags.user.push(u);
+                    }
+                }
+                for c in own_tags.collection {
+                    if !merged_tags.collection.contains(&c) {
+                        merged_tags.collection.push(c);
+                    }
+                }
+                if !own_tags.state.is_empty() {
+                    merged_tags.state = own_tags.state;
+                }
+                let mut merged_fields = stack_fields_map.get(&sid_key).cloned().unwrap_or_default();
+                for (k, v) in own_fields {
+                    merged_fields.insert(k, v);
+                }
+                (merged_tags, merged_fields)
+            } else {
+                (own_tags, own_fields)
+            };
+            let state = tags.state.first().cloned();
+
+            hits.push(AssetQueryHit {
+                asset_id: row.asset_id,
+                stem: row.stem,
+                title: row.title,
                 folder,
                 primary_path,
                 primary_rel_path,
                 sidecar_rel_path,
-                stack_id,
-                variant_label,
+                stack_id: row.stack_id,
+                variant_label: row.variant_label,
                 state,
                 tags,
                 custom_fields,
                 updated_at,
-                snippet,
+                snippet: row.snippet,
             });
         }
         Ok(hits)
     }
 
-    /// Inspect the SQLite `EXPLAIN QUERY PLAN` for a given `AssetQuery`.
-    pub fn explain_query_plan(
+    fn batch_load_asset_tags(
         &self,
-        query: &AssetQuery,
-    ) -> Result<Vec<QueryPlanRow>, StorageError> {
-        let (sql, bound) = self.build_query_sql(query, false)?;
-        let explain_sql = format!("EXPLAIN QUERY PLAN {sql}");
-        let mut stmt = self.conn.prepare(&explain_sql)?;
-        let rows = stmt.query_map(params_from_iter(bound.iter()), |row| {
-            Ok(QueryPlanRow {
-                id: row.get(0)?,
-                parent: row.get(1)?,
-                notused: row.get(2)?,
-                detail: row.get(3)?,
-            })
+        asset_ids: &[String],
+    ) -> Result<BTreeMap<String, Tags>, StorageError> {
+        let mut out: BTreeMap<String, Tags> = BTreeMap::new();
+        if asset_ids.is_empty() {
+            return Ok(out);
+        }
+        let placeholders = (1..=asset_ids.len())
+            .map(|i| format!("?{i}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        let sql = format!(
+            "SELECT at.asset_id, t.kind, t.name
+             FROM asset_tags at
+             JOIN tags t ON t.id = at.tag_id
+             WHERE at.asset_id IN ({placeholders})
+             ORDER BY t.kind ASC, t.sort_order ASC, t.name ASC"
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map(params_from_iter(asset_ids.iter()), |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
         })?;
-        let mut out = Vec::new();
         for row in rows {
-            out.push(row?);
+            let (aid, kind, name) = row?;
+            let entry = out.entry(aid).or_default();
+            match kind.as_str() {
+                "user" => entry.user.push(name),
+                "collection" => entry.collection.push(name),
+                "state" => entry.state.push(name),
+                _ => {}
+            }
+        }
+        Ok(out)
+    }
+
+    fn batch_load_stack_tags(
+        &self,
+        stack_ids: &[String],
+    ) -> Result<BTreeMap<String, Tags>, StorageError> {
+        let mut out: BTreeMap<String, Tags> = BTreeMap::new();
+        if stack_ids.is_empty() {
+            return Ok(out);
+        }
+        let placeholders = (1..=stack_ids.len())
+            .map(|i| format!("?{i}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        let sql = format!(
+            "SELECT st.stack_id, t.kind, t.name
+             FROM stack_tags st
+             JOIN tags t ON t.id = st.tag_id
+             WHERE st.stack_id IN ({placeholders})
+             ORDER BY t.kind ASC, t.sort_order ASC, t.name ASC"
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map(params_from_iter(stack_ids.iter()), |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?;
+        for row in rows {
+            let (sid, kind, name) = row?;
+            let entry = out.entry(sid).or_default();
+            match kind.as_str() {
+                "user" => entry.user.push(name),
+                "collection" => entry.collection.push(name),
+                "state" => entry.state.push(name),
+                _ => {}
+            }
+        }
+        Ok(out)
+    }
+
+    fn batch_load_custom_fields(
+        &self,
+        kind: EntityKind,
+        ids: &[String],
+    ) -> Result<BTreeMap<String, CustomFields>, StorageError> {
+        let mut out: BTreeMap<String, CustomFields> = BTreeMap::new();
+        if ids.is_empty() {
+            return Ok(out);
+        }
+        let placeholders = (2..=ids.len() + 1)
+            .map(|i| format!("?{i}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        let sql = format!(
+            "SELECT entity_id, field_key, value_text, value_num, value_bool
+             FROM custom_field_values
+             WHERE entity_kind = ?1 AND entity_id IN ({placeholders})
+             ORDER BY field_key ASC"
+        );
+        let mut bound: Vec<SqlValue> = Vec::with_capacity(ids.len() + 1);
+        bound.push(SqlValue::Text(kind.as_str().to_owned()));
+        for id in ids {
+            bound.push(SqlValue::Text(id.clone()));
+        }
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map(params_from_iter(bound.iter()), |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, Option<f64>>(3)?,
+                row.get::<_, Option<i64>>(4)?,
+            ))
+        })?;
+        for row in rows {
+            let (eid, key, text, num, boolean) = row?;
+            let entry = out.entry(eid).or_default();
+            if let Some(t) = text {
+                entry.insert(key, crate::domain::CustomFieldValue::Text(t));
+            } else if let Some(n) = num {
+                if let Some(number) =
+                    if n.fract() == 0.0 && n >= i64::MIN as f64 && n <= i64::MAX as f64 {
+                        Some(serde_json::Number::from(n as i64))
+                    } else {
+                        serde_json::Number::from_f64(n)
+                    }
+                {
+                    entry.insert(key, crate::domain::CustomFieldValue::Number(number));
+                }
+            } else if let Some(b) = boolean {
+                entry.insert(key, crate::domain::CustomFieldValue::Boolean(b != 0));
+            }
         }
         Ok(out)
     }
@@ -615,9 +835,33 @@ impl LibraryDb {
         &self,
         query: &AssetQuery,
         disable_fts: bool,
-    ) -> Result<(String, Vec<SqlValue>), StorageError> {
+    ) -> Result<Option<(String, Vec<SqlValue>)>, StorageError> {
         let mut bound: Vec<SqlValue> = Vec::new();
         let has_fts = query.text.as_deref().is_some_and(|t| !t.trim().is_empty()) && !disable_fts;
+
+        // Pre-resolve tag IDs once so SQLite uses direct covering index lookups without
+        // joining `tags` per candidate row.
+        let mut resolved_tags: Vec<String> = Vec::new();
+        for (kind, names) in [
+            ("collection", &query.collections),
+            ("state", &query.states),
+            ("user", &query.tags),
+        ] {
+            for name in names {
+                let tag_id: Option<String> = self
+                    .conn
+                    .query_row(
+                        "SELECT id FROM tags WHERE kind = ?1 AND name = ?2",
+                        params![kind, name],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+                let Some(tid) = tag_id else {
+                    return Ok(None);
+                };
+                resolved_tags.push(tid);
+            }
+        }
 
         let mut sql = String::from(
             "SELECT a.id, a.stem, a.title, r.abs_path, f.rel_path, a.sidecar_rel_path,
@@ -686,14 +930,13 @@ impl LibraryDb {
             clauses.push("a.stack_id IS NOT NULL".to_owned());
         }
 
-        for col in &query.collections {
-            append_tag_clause(&mut clauses, &mut bound, "collection", col);
-        }
-        for st in &query.states {
-            append_tag_clause(&mut clauses, &mut bound, "state", st);
-        }
-        for tg in &query.tags {
-            append_tag_clause(&mut clauses, &mut bound, "user", tg);
+        for tid in resolved_tags {
+            bound.push(SqlValue::Text(tid));
+            let tid_idx = bound.len();
+            clauses.push(format!(
+                "(EXISTS (SELECT 1 FROM asset_tags at WHERE at.tag_id = ?{tid_idx} AND at.asset_id = a.id) \
+                  OR (a.stack_id IS NOT NULL AND EXISTS (SELECT 1 FROM stack_tags st WHERE st.tag_id = ?{tid_idx} AND st.stack_id = a.stack_id)))"
+            ));
         }
 
         for pred in &query.fields {
@@ -706,9 +949,7 @@ impl LibraryDb {
             sql.push(' ');
         }
 
-        if has_fts {
-            sql.push_str("ORDER BY bm25(search_fts) ASC, a.updated_at DESC, a.id ASC ");
-        } else {
+        if !has_fts {
             sql.push_str("ORDER BY a.updated_at DESC, a.id ASC ");
         }
 
@@ -720,7 +961,7 @@ impl LibraryDb {
         let off_idx = bound.len();
         sql.push_str(&format!("LIMIT ?{lim_idx} OFFSET ?{off_idx}"));
 
-        Ok((sql, bound))
+        Ok(Some((sql, bound)))
     }
 
     fn append_field_clause(
@@ -781,92 +1022,11 @@ impl LibraryDb {
         &self,
         query: &AssetQuery,
     ) -> Result<Vec<AssetQueryHit>, StorageError> {
-        let (sql, bound) = self.build_query_sql(query, true)?;
-        let mut stmt = self.conn.prepare(&sql)?;
-        let mapped = stmt.query_map(params_from_iter(bound.iter()), |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, Option<String>>(2)?,
-                row.get::<_, String>(3)?,
-                row.get::<_, String>(4)?,
-                row.get::<_, String>(5)?,
-                row.get::<_, Option<String>>(6)?,
-                row.get::<_, Option<String>>(7)?,
-                row.get::<_, String>(8)?,
-                row.get::<_, Option<String>>(9)?,
-                row.get::<_, Option<String>>(10)?,
-            ))
-        })?;
-        let mut hits = Vec::new();
-        for row in mapped {
-            let (
-                asset_id_str,
-                stem,
-                title,
-                root_abs,
-                folder_rel_str,
-                sidecar_rel_str,
-                stack_id_str,
-                variant_label,
-                updated_at_str,
-                primary_filename,
-                snippet,
-            ) = row?;
-            let asset_id: AssetId = asset_id_str.parse().map_err(|_| {
-                StorageError::InvalidRowData(format!("invalid asset_id {asset_id_str:?}"))
-            })?;
-            let folder: RelFolderPath = folder_rel_str.parse()?;
-            let sidecar_rel_path: RelFilePath = sidecar_rel_str.parse()?;
-            let stack_id = match stack_id_str {
-                Some(s) => Some(s.parse().map_err(|_| {
-                    StorageError::InvalidRowData(format!("invalid stack_id {s:?}"))
-                })?),
-                None => None,
-            };
-            let updated_at = parse_rfc3339_utc(&updated_at_str)?;
-            let primary_rel_path: RelFilePath = primary_filename
-                .as_deref()
-                .unwrap_or(sidecar_rel_path.as_str())
-                .parse()?;
-            let folder_dir = folder.under(Path::new(&root_abs));
-            let primary_path = primary_rel_path.under(&folder_dir);
-            let (tags, custom_fields) = self.effective_metadata(asset_id, stack_id)?;
-            let state = tags.state.first().cloned();
-            hits.push(AssetQueryHit {
-                asset_id,
-                stem,
-                title,
-                folder,
-                primary_path,
-                primary_rel_path,
-                sidecar_rel_path,
-                stack_id,
-                variant_label,
-                state,
-                tags,
-                custom_fields,
-                updated_at,
-                snippet,
-            });
-        }
-        Ok(hits)
+        let Some((sql, bound)) = self.build_query_sql(query, true)? else {
+            return Ok(Vec::new());
+        };
+        self.execute_query_rows(&sql, &bound)
     }
-}
-
-fn append_tag_clause(clauses: &mut Vec<String>, bound: &mut Vec<SqlValue>, kind: &str, name: &str) {
-    bound.push(SqlValue::Text(kind.to_owned()));
-    let kind_idx = bound.len();
-    bound.push(SqlValue::Text(name.to_owned()));
-    let name_idx = bound.len();
-    clauses.push(format!(
-        "(EXISTS (SELECT 1 FROM asset_tags at \
-                  JOIN tags t ON t.id = at.tag_id \
-                  WHERE at.asset_id = a.id AND t.kind = ?{kind_idx} AND t.name = ?{name_idx}) \
-          OR (a.stack_id IS NOT NULL AND EXISTS (SELECT 1 FROM stack_tags st \
-                  JOIN tags t ON t.id = st.tag_id \
-                  WHERE st.stack_id = a.stack_id AND t.kind = ?{kind_idx} AND t.name = ?{name_idx})))"
-    ));
 }
 
 /// Sanitize arbitrary user text into a safe FTS5 MATCH expression.

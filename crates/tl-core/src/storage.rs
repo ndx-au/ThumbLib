@@ -143,6 +143,19 @@ impl LibraryDb {
         })
     }
 
+    /// Open an existing SQLite database in read-only mode (fast path for queries/lookups).
+    pub fn open_read_only(path: &Path) -> Result<Self, StorageError> {
+        let conn = Connection::open_with_flags(
+            path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        conn.busy_timeout(std::time::Duration::from_millis(schema::BUSY_TIMEOUT_MS))?;
+        Ok(Self {
+            conn,
+            path: path.to_owned(),
+        })
+    }
+
     /// Open an existing SQLite database without modifying schema (for read-only checks or queries).
     pub fn open_existing(path: &Path) -> Result<Self, StorageError> {
         let conn = Connection::open(path)?;

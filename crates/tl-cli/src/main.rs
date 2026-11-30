@@ -657,13 +657,20 @@ fn run_query(
             value: val.trim().to_owned(),
         });
     }
-    let (paths, _) = match config_paths(config_dir) {
-        Ok(pair) => pair,
+    let paths = match AppPaths::resolve(config_dir) {
+        Ok(p) => p,
         Err(error) => return report_error(json, error.code(), &error),
     };
-    let db = match LibraryDb::open(&paths) {
-        Ok(db) => db,
-        Err(error) => return report_error(json, error.code(), &error),
+    let db = if paths.database.is_file() {
+        match LibraryDb::open_read_only(&paths.database) {
+            Ok(db) => db,
+            Err(error) => return report_error(json, error.code(), &error),
+        }
+    } else {
+        match LibraryDb::open(&paths) {
+            Ok(db) => db,
+            Err(error) => return report_error(json, error.code(), &error),
+        }
     };
     let hits = match db.query_assets(&AssetQuery {
         folder,
@@ -711,13 +718,20 @@ fn run_info(
         Ok(f) => f,
         Err(err) => return report_error(json, err.code, &err.message),
     };
-    let (paths, _) = match config_paths(config_dir) {
-        Ok(pair) => pair,
+    let paths = match AppPaths::resolve(config_dir) {
+        Ok(p) => p,
         Err(error) => return report_error(json, error.code(), &error),
     };
-    let db = match LibraryDb::open(&paths) {
-        Ok(db) => db,
-        Err(error) => return report_error(json, error.code(), &error),
+    let db = if paths.database.is_file() {
+        match LibraryDb::open_read_only(&paths.database) {
+            Ok(db) => db,
+            Err(error) => return report_error(json, error.code(), &error),
+        }
+    } else {
+        match LibraryDb::open(&paths) {
+            Ok(db) => db,
+            Err(error) => return report_error(json, error.code(), &error),
+        }
     };
     let asset_id = match db.resolve_asset_id(target) {
         Ok(id) => id,
