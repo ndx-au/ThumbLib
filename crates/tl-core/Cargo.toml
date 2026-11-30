@@ -38,9 +38,11 @@ rusqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 serde_path_to_error = "0.1"
+sha2.workspace = true
 thiserror.workspace = true
 trash.workspace = true
 ulid = { version = "1", features = ["serde"] }
+ureq.workspace = true
 
 [dev-dependencies]
 craft-affinity = { git = "https://github.com/storytold/craft-libs", rev = "f9371995bc583827e4c7c48a3c83f605d0db7fc8", features = ["synth"] }

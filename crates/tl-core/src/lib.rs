@@ -8,6 +8,7 @@
 pub mod bench;
 pub mod config;
 pub mod domain;
+pub mod editor;
 pub mod import;
 pub mod ops;
 pub mod preview;

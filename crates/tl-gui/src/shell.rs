@@ -85,6 +85,7 @@ impl StudioShell {
         Self::show_center_slot(ui, state, &mut commands);
         Self::show_preferences_window(&ctx, state, &mut commands);
         Self::show_conflict_modal(&ctx, state, &mut commands);
+        Self::show_missing_editor_dialog(&ctx, state, &mut commands);
         crate::ops_ui::show_quick_op_modal(&ctx, state, &mut commands);
         Self::show_toasts(&ctx, state);
 
@@ -268,7 +269,7 @@ impl StudioShell {
 
     fn show_preferences_window(
         ctx: &egui::Context,
-        state: &StudioState,
+        state: &mut StudioState,
         commands: &mut Vec<StudioCommand>,
     ) {
         if !state.preferences_open {
@@ -375,6 +376,50 @@ impl StudioShell {
                 }
 
                 ui.separator();
+                ui.heading("External Editor (PhotoCraft / Custom)");
+                let detected_label = match tl_core::editor::detect_editor(&state.editor_settings) {
+                    Some(ed) => format!("Active: {} ({:?})", ed.executable.display(), ed.source),
+                    None => "No external editor detected (PhotoCraft not found)".to_owned(),
+                };
+                ui.small(detected_label);
+                ui.horizontal(|ui| {
+                    ui.label("Custom executable:");
+                    ui.text_edit_singleline(&mut state.editor_path_draft);
+                    if ui.button("Clear").clicked() {
+                        state.editor_path_draft.clear();
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.label("CLI args template:");
+                    ui.text_edit_singleline(&mut state.editor_args_draft);
+                });
+                ui.horizontal(|ui| {
+                    if ui.button("Save Editor Settings").clicked() {
+                        let mut next = state.editor_settings.clone();
+                        let trimmed = state.editor_path_draft.trim();
+                        next.custom_editor_path = if trimmed.is_empty() {
+                            None
+                        } else {
+                            Some(std::path::PathBuf::from(trimmed))
+                        };
+                        let args: Vec<String> = state
+                            .editor_args_draft
+                            .split_whitespace()
+                            .map(str::to_owned)
+                            .collect();
+                        next.custom_editor_args = if args.is_empty() {
+                            vec!["{file}".to_owned()]
+                        } else {
+                            args
+                        };
+                        commands.push(StudioCommand::SaveEditorSettings(next));
+                    }
+                    if ui.button("Download PhotoCraft").clicked() {
+                        commands.push(StudioCommand::DownloadPhotoCraft);
+                    }
+                });
+
+                ui.separator();
                 ui.heading("Database Maintenance");
                 if ui.button("Rebuild Database from Sidecars").clicked() {
                     commands.push(StudioCommand::RebuildDatabaseFromSidecars);
@@ -382,6 +427,43 @@ impl StudioShell {
             });
         if !open {
             commands.push(StudioCommand::TogglePreferences);
+        }
+    }
+
+    fn show_missing_editor_dialog(
+        ctx: &egui::Context,
+        state: &StudioState,
+        commands: &mut Vec<StudioCommand>,
+    ) {
+        let Some(target) = &state.missing_editor_dialog_for else {
+            return;
+        };
+        let mut open = true;
+        egui::Window::new("External Editor Not Found")
+            .id(egui::Id::unique("tl_missing_editor_modal"))
+            .open(&mut open)
+            .resizable(false)
+            .show(ctx, |ui| {
+                ui.label(format!(
+                    "PhotoCraft was not found to edit {}.",
+                    target.display()
+                ));
+                ui.label("Download the official SHA-256 verified PhotoCraft release or choose a custom external editor.");
+                ui.separator();
+                ui.horizontal(|ui| {
+                    if ui.button("Download PhotoCraft").clicked() {
+                        commands.push(StudioCommand::DownloadPhotoCraft);
+                    }
+                    if ui.button("Choose Custom Editor...").clicked() {
+                        commands.push(StudioCommand::CloseMissingEditorDialog);
+                        if !state.preferences_open {
+                            commands.push(StudioCommand::TogglePreferences);
+                        }
+                    }
+                });
+            });
+        if !open {
+            commands.push(StudioCommand::CloseMissingEditorDialog);
         }
     }
 

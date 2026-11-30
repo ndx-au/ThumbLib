@@ -370,6 +370,9 @@ pub fn show_inspector_contents(
                     kind: crate::ops_ui::QuickOpKind::Convert,
                 });
             }
+            if ui.button("Edit Externally").clicked() {
+                commands.push(StudioCommand::EditExternally(asset_id));
+            }
         });
         ui.separator();
     }

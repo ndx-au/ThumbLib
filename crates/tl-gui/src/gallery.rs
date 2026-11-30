@@ -420,7 +420,10 @@ fn render_asset_card(
             }
         });
         ui.separator();
-        ui.add_enabled(false, egui::Button::new("Edit in PhotoCraft (P03)"));
+        if ui.button("Edit in PhotoCraft / Externally").clicked() {
+            commands.push(StudioCommand::EditExternally(asset_id));
+            ui.close();
+        }
         ui.menu_button("Quick Ops", |ui| {
             if ui.button("Resize...").clicked() {
                 commands.push(StudioCommand::OpenQuickOp {

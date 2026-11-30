@@ -32,7 +32,9 @@ craft-webp = { git = "https://github.com/storytold/craft-libs", rev = "f9371995b
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "tga", "tiff", "webp"] }
 notify = "8"
+sha2 = { version = "0.10", default-features = false, features = ["std"] }
 trash = "5"
+ureq = { version = "3", default-features = false, features = ["rustls", "json"] }
 eframe = { version = "0.37", default-features = false, features = ["default_fonts", "wayland", "wgpu", "x11"] }
 egui = { version = "0.37", default-features = false }
 egui_ltreeview = "=0.10.0"

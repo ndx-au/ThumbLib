@@ -37,4 +37,5 @@ tl-core.workspace = true
 trash = "5"
 
 [dev-dependencies]
+sha2.workspace = true
 tempfile.workspace = true

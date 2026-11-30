@@ -4,9 +4,10 @@ use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 use tl_core::config::{
-    AppConfig, AppPaths, ConfigError, SortOrder, SyncConflictPolicy, UiPreferences,
+    AppConfig, AppPaths, ConfigError, EditorSettings, SortOrder, SyncConflictPolicy, UiPreferences,
 };
 use tl_core::domain::{AgentNote, AssetId, CustomFieldDef, NoteId, TagNamespace};
+use tl_core::editor::{EditorError, ReleaseDownloadOutcome, download_photocraft_release};
 use tl_core::import::{ImportError, ImportOptions, ImportReport, import_folder};
 use tl_core::ops::{
     ConvertRequest, CropRequest, OpResult, OpsError, ResizeRequest, SystemTrash, TrashPort,
@@ -76,6 +77,8 @@ pub enum BridgeError {
     Ops(#[from] OpsError),
     #[error("watcher error: {0}")]
     Watcher(#[from] WatcherError),
+    #[error("editor error: {0}")]
+    Editor(#[from] EditorError),
     #[error("trash error: {0}")]
     Trash(String),
     #[error("validation error: {0}")]
@@ -157,6 +160,24 @@ impl EngineBridge {
         let mut next = self.config.clone();
         next.conflict_policy = policy;
         self.save_config(next)
+    }
+
+    pub fn save_editor_settings(&mut self, editor: EditorSettings) -> Result<(), BridgeError> {
+        let mut next = self.config.clone();
+        next.editor = editor;
+        self.save_config(next)
+    }
+
+    pub fn download_photocraft(
+        &mut self,
+        endpoint_url: &str,
+        install_dir: &Path,
+    ) -> Result<ReleaseDownloadOutcome, BridgeError> {
+        let outcome = download_photocraft_release(endpoint_url, install_dir, &self.paths)?;
+        if matches!(outcome, ReleaseDownloadOutcome::Installed { .. }) {
+            self.config = AppConfig::load_or_create(&self.paths)?;
+        }
+        Ok(outcome)
     }
 
     pub fn rebuild_database_from_sidecars(&mut self) -> Result<RebuildReport, BridgeError> {

@@ -8,10 +8,13 @@ use std::time::{Duration, Instant};
 use craft_keymap::Platform;
 use craft_quit::{CloseAnswer, CloseGuard, CloseScope, GuardStep};
 use tl_core::config::{
-    CopyPathModifier, MAX_GALLERY_TILE_SIZE, MIN_GALLERY_TILE_SIZE, SortOrder, SyncConflictPolicy,
-    ThemePreference, UiPreferences,
+    CopyPathModifier, EditorSettings, MAX_GALLERY_TILE_SIZE, MIN_GALLERY_TILE_SIZE, SortOrder,
+    SyncConflictPolicy, ThemePreference, UiPreferences,
 };
 use tl_core::domain::{AssetId, CustomFieldDef, NoteId, RootId, TagNamespace};
+use tl_core::editor::{
+    PHOTOCRAFT_LATEST_RELEASE_API, ReleaseDownloadOutcome, detect_editor, launch_editor,
+};
 use tl_core::import::{ImportOptions, ImportReport, import_folder};
 use tl_core::ops::{ConvertRequest, CropRequest, ResizeRequest};
 use tl_core::storage::{
@@ -193,6 +196,11 @@ pub enum StudioCommand {
     RejectSidecarConflict(usize),
     RebuildDatabaseFromSidecars,
     StartBackgroundImport(PathBuf),
+    // External editor & PhotoCraft integration
+    EditExternally(AssetId),
+    CloseMissingEditorDialog,
+    DownloadPhotoCraft,
+    SaveEditorSettings(EditorSettings),
     // Notifications & shutdown
     PushToast {
         message: String,
@@ -220,6 +228,12 @@ pub enum ImportJobMessage {
 pub struct StudioState {
     pub preferences: UiPreferences,
     pub conflict_policy: SyncConflictPolicy,
+    pub editor_settings: EditorSettings,
+    pub editor_path_draft: String,
+    pub editor_args_draft: String,
+    pub missing_editor_dialog_for: Option<PathBuf>,
+    pub photocraft_release_endpoint: String,
+    pub photocraft_install_dir: PathBuf,
     pub search_query: String,
     pub folder_filter_text: String,
     pub active_root_filter: Option<RootId>,
@@ -281,6 +295,14 @@ impl StudioState {
     ) -> Self {
         let preferences = bridge.config().ui.clone();
         let conflict_policy = bridge.config().conflict_policy;
+        let editor_settings = bridge.config().editor.clone();
+        let editor_path_draft = editor_settings
+            .custom_editor_path
+            .as_ref()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let editor_args_draft = editor_settings.custom_editor_args.join(" ");
+        let photocraft_install_dir = bridge.paths().config_dir.join("bin");
         let root_paths: Vec<PathBuf> = bridge
             .db()
             .list_roots()
@@ -293,6 +315,12 @@ impl StudioState {
         let mut state = Self {
             preferences,
             conflict_policy,
+            editor_settings,
+            editor_path_draft,
+            editor_args_draft,
+            missing_editor_dialog_for: None,
+            photocraft_release_endpoint: PHOTOCRAFT_LATEST_RELEASE_API.to_owned(),
+            photocraft_install_dir,
             search_query: String::new(),
             folder_filter_text: String::new(),
             active_root_filter: None,
@@ -1492,6 +1520,83 @@ impl StudioState {
                     Err(err) => {
                         self.set_error(format!("Failed to start background import: {err}"));
                     }
+                }
+            }
+            StudioCommand::EditExternally(asset_id) => {
+                match bridge.db().get_asset_detail(asset_id, false, false) {
+                    Ok(detail) => {
+                        let target_path = detail.primary_path.clone();
+                        match detect_editor(&self.editor_settings) {
+                            Some(editor) => match launch_editor(&editor, &target_path) {
+                                Ok(_child) => {
+                                    self.push_toast(
+                                        format!("Opened in {}", editor.executable.display()),
+                                        ToastLevel::Info,
+                                    );
+                                }
+                                Err(err) => {
+                                    self.set_error(format!("Failed to launch editor: {err}"));
+                                }
+                            },
+                            None => {
+                                self.missing_editor_dialog_for = Some(target_path);
+                            }
+                        }
+                    }
+                    Err(err) => {
+                        self.set_error(format!("Failed to resolve asset for external edit: {err}"));
+                    }
+                }
+            }
+            StudioCommand::CloseMissingEditorDialog => {
+                self.missing_editor_dialog_for = None;
+            }
+            StudioCommand::DownloadPhotoCraft => {
+                let endpoint = self.photocraft_release_endpoint.clone();
+                let install_dir = self.photocraft_install_dir.clone();
+                match bridge.download_photocraft(&endpoint, &install_dir) {
+                    Ok(ReleaseDownloadOutcome::Installed {
+                        path,
+                        tag_name,
+                        sha256,
+                    }) => {
+                        self.editor_settings = bridge.config().editor.clone();
+                        self.missing_editor_dialog_for = None;
+                        self.push_toast(
+                            format!(
+                                "Installed PhotoCraft {tag_name} at {} (SHA-256 {}…)",
+                                path.display(),
+                                &sha256[..12.min(sha256.len())]
+                            ),
+                            ToastLevel::Success,
+                        );
+                    }
+                    Ok(ReleaseDownloadOutcome::NoMatchingPlatformAsset {
+                        releases_url,
+                        reason,
+                        ..
+                    }) => {
+                        self.set_error(format!(
+                            "{reason}. Visit {releases_url} or choose a custom editor."
+                        ));
+                    }
+                    Err(err) => {
+                        self.set_error(format!("PhotoCraft download failed: {err}"));
+                    }
+                }
+            }
+            StudioCommand::SaveEditorSettings(settings) => {
+                self.editor_settings = settings.clone();
+                self.editor_path_draft = settings
+                    .custom_editor_path
+                    .as_ref()
+                    .map(|p| p.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                self.editor_args_draft = settings.custom_editor_args.join(" ");
+                if let Err(err) = bridge.save_editor_settings(settings) {
+                    self.set_error(format!("Failed to save external editor settings: {err}"));
+                } else {
+                    self.push_toast("Saved external editor settings", ToastLevel::Success);
                 }
             }
             StudioCommand::PushToast { message, level } => {

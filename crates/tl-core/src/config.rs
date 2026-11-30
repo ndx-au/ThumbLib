@@ -123,11 +123,27 @@ pub enum SyncConflictPolicy {
     ConfirmBeforeOverwritingSqlite,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+fn default_editor_args() -> Vec<String> {
+    vec!["{file}".to_owned()]
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct EditorSettings {
     pub photocraft_path: Option<PathBuf>,
     pub custom_editor_path: Option<PathBuf>,
+    #[serde(default = "default_editor_args")]
+    pub custom_editor_args: Vec<String>,
+}
+
+impl Default for EditorSettings {
+    fn default() -> Self {
+        Self {
+            photocraft_path: None,
+            custom_editor_path: None,
+            custom_editor_args: default_editor_args(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -538,6 +554,7 @@ mod tests {
         config.editor = EditorSettings {
             photocraft_path: Some("editors/PhotoCraft".into()),
             custom_editor_path: Some("editors/custom".into()),
+            custom_editor_args: vec!["--edit".into(), "{file}".into()],
         };
         config.shadow_backups = ShadowSettings {
             on_clean_exit: false,
