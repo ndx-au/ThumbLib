@@ -244,6 +244,14 @@ fn unknown_or_missing_versions_fail_closed() {
         Sidecar::decode(br#"{"schema_version":99}"#),
         Err(SidecarError::UnsupportedSchemaVersion(99))
     ));
+    assert!(matches!(
+        Sidecar::decode(br#"{"schema_version":99,"kind":{"name":"asset"}}"#),
+        Err(SidecarError::UnsupportedSchemaVersion(99))
+    ));
+    assert!(matches!(
+        Sidecar::decode(br#"{"schema_version":1,"kind":{"name":"asset"}}"#),
+        Err(SidecarError::Json(_))
+    ));
 }
 
 #[test]

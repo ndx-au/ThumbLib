@@ -62,10 +62,13 @@ pub enum Sidecar {
 }
 
 #[derive(Deserialize)]
-struct Header {
+struct VersionHeader {
     schema_version: u64,
-    #[serde(default)]
-    kind: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Header {
+    kind: String,
 }
 
 #[derive(Serialize)]
@@ -79,15 +82,14 @@ struct Document<'a, T> {
 impl Sidecar {
     pub fn decode(bytes: &[u8]) -> Result<Self, SidecarError> {
         check_json_budget(bytes)?;
-        let header: Header = serde_json::from_slice(bytes)?;
-        if header.schema_version != SCHEMA_VERSION {
+        let version: VersionHeader = serde_json::from_slice(bytes)?;
+        if version.schema_version != SCHEMA_VERSION {
             return Err(SidecarError::UnsupportedSchemaVersion(
-                header.schema_version,
+                version.schema_version,
             ));
         }
-        let kind = header
-            .kind
-            .ok_or(SidecarError::InvalidContents("sidecar kind is required"))?;
+        let header: Header = serde_json::from_slice(bytes)?;
+        let kind = header.kind;
         let sidecar = match kind.as_str() {
             "asset" => Self::Asset(decode_payload(bytes)?),
             "stack" => Self::Stack(decode_payload(bytes)?),
