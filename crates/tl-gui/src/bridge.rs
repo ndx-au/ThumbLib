@@ -4,11 +4,14 @@ use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 use tl_core::config::{AppConfig, AppPaths, ConfigError, SortOrder, UiPreferences};
+use tl_core::domain::AssetId;
 use tl_core::import::{ImportError, ImportOptions, ImportReport, import_folder};
+use tl_core::stacks::{create_stack, remove_from_stack, set_stack_cover};
 use tl_core::storage::{
     AssetQuery, AssetQueryHit, FolderCountSummary, LibraryDb, RootRecord, ShadowBackupReport,
-    StorageError, TaxonomyCount, shadow_backup,
+    StackDetail, StorageError, TaxonomyCount, shadow_backup,
 };
+use tl_core::sync::SyncError;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EngineMode {
@@ -55,6 +58,10 @@ pub enum BridgeError {
     Storage(#[from] StorageError),
     #[error("import error: {0}")]
     Import(#[from] ImportError),
+    #[error("sync/stack error: {0}")]
+    Sync(#[from] SyncError),
+    #[error("trash error: {0}")]
+    Trash(String),
 }
 
 /// Pure-data snapshot returned by [`EngineBridge::load_snapshot`].
@@ -198,6 +205,84 @@ impl EngineBridge {
             self.dirty = true;
         }
         Ok(removed)
+    }
+
+    /// Group selected assets into a new stack, persisting atomically to SQLite and sidecars.
+    pub fn group_into_stack(&mut self, asset_ids: &[AssetId]) -> Result<StackDetail, BridgeError> {
+        let detail = create_stack(&mut self.db, asset_ids, None, None, None)?;
+        self.dirty = true;
+        Ok(detail)
+    }
+
+    /// Promote `asset_id` to be the cover of its containing stack.
+    pub fn set_asset_as_stack_cover(
+        &mut self,
+        asset_id: AssetId,
+    ) -> Result<StackDetail, BridgeError> {
+        let detail = self.db.get_asset_detail(asset_id, false, false)?;
+        let Some(stack_id) = detail.stack_id else {
+            return Err(BridgeError::Storage(StorageError::InvalidArgument(
+                "asset is not a member of a stack".to_owned(),
+            )));
+        };
+        let updated = set_stack_cover(&mut self.db, stack_id, asset_id)?;
+        self.dirty = true;
+        Ok(updated)
+    }
+
+    /// Remove `asset_id` from its stack (promoting merged metadata into `<stem>.tl.json`).
+    /// Returns `Ok(None)` if the stack dissolved.
+    pub fn remove_asset_from_stack(
+        &mut self,
+        asset_id: AssetId,
+    ) -> Result<Option<StackDetail>, BridgeError> {
+        let detail = self.db.get_asset_detail(asset_id, false, false)?;
+        let Some(stack_id) = detail.stack_id else {
+            return Err(BridgeError::Storage(StorageError::InvalidArgument(
+                "asset is not a member of a stack".to_owned(),
+            )));
+        };
+        let remaining = remove_from_stack(&mut self.db, stack_id, asset_id)?;
+        self.dirty = true;
+        Ok(remaining)
+    }
+
+    /// Explicitly move selected assets' rendition files (and standalone sidecars) to the OS Trash
+    /// via the `trash` crate and remove them from SQLite. Never invoked automatically.
+    pub fn trash_assets(&mut self, asset_ids: &[AssetId]) -> Result<usize, BridgeError> {
+        let mut trashed_assets = 0_usize;
+        for &asset_id in asset_ids {
+            let detail = self.db.get_asset_detail(asset_id, false, false)?;
+            if let Some(stack_id) = detail.stack_id {
+                let _ = remove_from_stack(&mut self.db, stack_id, asset_id)?;
+            }
+            let folder_dir = detail.folder.under(&detail.root_path);
+            let mut to_trash: Vec<PathBuf> = detail
+                .renditions
+                .iter()
+                .map(|r| r.filename.under(&folder_dir))
+                .filter(|p| p.exists())
+                .collect();
+            let sidecar_path = detail.sidecar_rel_path.under(&folder_dir);
+            if sidecar_path.exists()
+                && sidecar_path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.ends_with(".tl.json"))
+            {
+                to_trash.push(sidecar_path);
+            }
+            if !to_trash.is_empty() {
+                trash::delete_all(&to_trash).map_err(|e| BridgeError::Trash(e.to_string()))?;
+            }
+            if self.db.delete_asset(asset_id)? {
+                trashed_assets += 1;
+            }
+        }
+        if trashed_assets > 0 {
+            self.dirty = true;
+        }
+        Ok(trashed_assets)
     }
 
     /// Query assets using `AssetQuery` and apply the requested UI sort order.

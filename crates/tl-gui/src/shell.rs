@@ -53,7 +53,7 @@ impl StudioShell {
         Self::show_status_bar(ui, state, bridge);
         Self::show_left_sidebar(ui, state, &mut commands);
         Self::show_right_inspector(ui, state, &mut commands);
-        Self::show_center_slot(ui, state);
+        Self::show_center_slot(ui, state, &mut commands);
         Self::show_preferences_window(&ctx, state, &mut commands);
         Self::show_toasts(&ctx, state);
 
@@ -231,15 +231,9 @@ impl StudioShell {
         }
     }
 
-    fn show_center_slot(ui: &mut Ui, state: &StudioState) {
+    fn show_center_slot(ui: &mut Ui, state: &mut StudioState, commands: &mut Vec<StudioCommand>) {
         egui::CentralPanel::default().show(ui, |ui| {
-            ui.heading("Gallery");
-            ui.separator();
-            if state.assets.is_empty() {
-                ui.label("No matching thumbnails.");
-            } else {
-                ui.label(format!("Showing {} indexed thumbnails", state.assets.len()));
-            }
+            crate::gallery::show_gallery_grid(ui, state, commands);
         });
     }
 

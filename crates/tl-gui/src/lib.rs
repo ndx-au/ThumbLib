@@ -8,16 +8,27 @@
 
 pub mod app;
 pub mod bridge;
+pub mod clipboard;
+pub mod gallery;
 pub mod keymap;
 pub mod platform;
+pub mod preview;
 pub mod shell;
 pub mod sidebar;
 pub mod state;
 
 pub use app::{LaunchArgs, ThumbLibApp, run_app, run_cli};
 pub use bridge::{EngineBridge, EngineMode, ShadowFlushOutcome, StudioSnapshot, SyncStatus};
+pub use clipboard::{
+    ClipboardPort, MemoryClipboard, SystemClipboard, format_copied_paths, matches_copy_modifier,
+};
+pub use gallery::{DEFAULT_LOOKAHEAD_ROWS, GridLayout, resolve_selected_primary_paths};
 pub use keymap::{StudioAction, StudioKeymap};
 pub use platform::{DialogContinuation, FolderPicker, resolve_visuals, reveal_in_file_manager};
+pub use preview::{
+    CachedPreview, DecodedRgba, GRID_PREVIEW_MAX_EDGE, MAX_PREVIEW_DIMENSION, PreviewCache,
+    PreviewError, decode_bounded_rgba,
+};
 pub use shell::StudioShell;
 pub use sidebar::{FolderTreeNode, build_folder_tree, filter_folder_tree};
 pub use state::{StudioCommand, StudioState, ToastItem, ToastLevel};
@@ -128,7 +139,7 @@ mod tests {
         // Initial render includes Top Bar, Sidebar, Gallery, Inspector, and Status Bar.
         let texts = run_shell_frame(&ctx, &mut state, &mut bridge, Vec::new());
         assert!(texts.iter().any(|t| t.contains("Folders")));
-        assert!(texts.iter().any(|t| t.contains("Gallery")));
+        assert!(texts.iter().any(|t| t.contains("No matching thumbnails.")));
         assert!(texts.iter().any(|t| t.contains("Inspector")));
         assert!(texts.iter().any(|t| t.contains("Engine: Standalone")));
         assert!(texts.iter().any(|t| t.contains("Alt+Click: Copy Path")));

@@ -14,8 +14,11 @@ use tl_core::domain::{AssetId, RootId, TagNamespace};
 use tl_core::storage::{AssetQuery, AssetQueryHit, RootRecord, TagMatchMode, TaxonomyCount};
 
 use crate::bridge::{EngineBridge, ShadowFlushOutcome, StudioSnapshot, SyncStatus};
+use crate::clipboard::{ClipboardPort, SystemClipboard, format_copied_paths};
+use crate::gallery::resolve_selected_primary_paths;
 use crate::keymap::{StudioAction, StudioKeymap};
 use crate::platform::{FolderPicker, reveal_in_file_manager};
+use crate::preview::PreviewCache;
 use crate::sidebar::{FolderTreeNode, build_folder_tree};
 
 /// Default lifetime for transient toast notifications.
@@ -95,9 +98,25 @@ pub enum StudioCommand {
     SetQuickUnassignedOrInbox(bool),
     SetQuickOverMaxBytes(bool),
     ClearAllFilters,
-    // Selection & notifications
+    // Selection, clipboard, stacks & gallery actions (P02-S03)
+    SelectSingleAsset(AssetId),
+    ToggleSelectAsset(AssetId),
+    SelectRangeTo(usize),
+    MoveSelectionBy {
+        delta: isize,
+        extend: bool,
+    },
     SelectAllVisible,
     ClearSelection,
+    CopyAssetPathsFromClick(AssetId),
+    CopySelectedPaths,
+    CopySpecificPath(PathBuf),
+    GroupSelectedIntoStack,
+    SetStackCover(AssetId),
+    RemoveAssetFromStack(AssetId),
+    TrashAssets(Vec<AssetId>),
+    OpenLightbox(AssetId),
+    // Notifications & shutdown
     PushToast {
         message: String,
         level: ToastLevel,
@@ -131,6 +150,12 @@ pub struct StudioState {
     pub taxonomy_counts: Vec<TaxonomyCount>,
     pub assets: Vec<AssetQueryHit>,
     pub selected_ids: BTreeSet<AssetId>,
+    pub selection_anchor: Option<AssetId>,
+    pub selection_focus: Option<AssetId>,
+    pub last_grid_columns: usize,
+    pub virtualization_enabled: bool,
+    pub programmatic_scroll_y: Option<f32>,
+    pub active_lightbox_asset: Option<AssetId>,
     pub preferences_open: bool,
     pub sync_status: SyncStatus,
     pub error_banner: Option<String>,
@@ -138,6 +163,8 @@ pub struct StudioState {
     next_toast_id: u64,
     pub keymap: StudioKeymap,
     pub folder_picker: FolderPicker,
+    pub clipboard: Box<dyn ClipboardPort>,
+    pub previews: PreviewCache,
     pub last_copied_text: Option<String>,
     pub close_guard: Option<CloseGuard<CloseTarget>>,
     pub quit_completed: bool,
@@ -175,6 +202,12 @@ impl StudioState {
             taxonomy_counts: Vec::new(),
             assets: Vec::new(),
             selected_ids: BTreeSet::new(),
+            selection_anchor: None,
+            selection_focus: None,
+            last_grid_columns: 1,
+            virtualization_enabled: true,
+            programmatic_scroll_y: None,
+            active_lightbox_asset: None,
             preferences_open: false,
             sync_status: if bridge.is_dirty() {
                 SyncStatus::Dirty
@@ -186,6 +219,8 @@ impl StudioState {
             next_toast_id: 1,
             keymap: StudioKeymap::new(platform),
             folder_picker: FolderPicker::new(),
+            clipboard: Box::new(SystemClipboard::new()),
+            previews: PreviewCache::default(),
             last_copied_text: None,
             close_guard: None,
             quit_completed: false,
@@ -195,6 +230,12 @@ impl StudioState {
             state.set_error(format!("Failed to load library snapshot: {err}"));
         }
         state
+    }
+
+    /// Replace the clipboard backend (e.g. inject `MemoryClipboard` in headless tests).
+    pub fn with_clipboard(mut self, clipboard: Box<dyn ClipboardPort>) -> Self {
+        self.clipboard = clipboard;
+        self
     }
 
     pub fn has_active_filters(&self) -> bool {
@@ -336,12 +377,15 @@ impl StudioState {
                     None
                 }
             }
-            StudioAction::OpenLightbox
-            | StudioAction::FitToScreen
+            StudioAction::OpenLightbox => self
+                .selection_focus
+                .or_else(|| self.selected_ids.iter().next().copied())
+                .map(StudioCommand::OpenLightbox),
+            StudioAction::CopySelectedPaths => Some(StudioCommand::CopySelectedPaths),
+            StudioAction::FitToScreen
             | StudioAction::ActualPixels
             | StudioAction::NextStackVariant
-            | StudioAction::PrevStackVariant
-            | StudioAction::CopySelectedPaths => None,
+            | StudioAction::PrevStackVariant => None,
         }
     }
 
@@ -530,9 +574,7 @@ impl StudioState {
                 }
             }
             StudioCommand::CopyFolderPath(path) => {
-                let text = path.to_string_lossy().into_owned();
-                self.last_copied_text = Some(text.clone());
-                self.push_toast(format!("Copied: {text}"), ToastLevel::Success);
+                self.copy_paths_to_clipboard(&[path]);
             }
             StudioCommand::SetTagMatchMode(mode) => {
                 if self.tag_match_mode != mode {
@@ -605,11 +647,190 @@ impl StudioState {
                     self.set_error(format!("Clear filters failed: {err}"));
                 }
             }
+            StudioCommand::SelectSingleAsset(asset_id) => {
+                self.selected_ids.clear();
+                self.selected_ids.insert(asset_id);
+                self.selection_anchor = Some(asset_id);
+                self.selection_focus = Some(asset_id);
+            }
+            StudioCommand::ToggleSelectAsset(asset_id) => {
+                if !self.selected_ids.remove(&asset_id) {
+                    self.selected_ids.insert(asset_id);
+                }
+                self.selection_anchor = Some(asset_id);
+                self.selection_focus = Some(asset_id);
+            }
+            StudioCommand::SelectRangeTo(target_idx) => {
+                if let Some(target_hit) = self.assets.get(target_idx) {
+                    let anchor_idx = self
+                        .selection_anchor
+                        .and_then(|aid| self.assets.iter().position(|a| a.asset_id == aid))
+                        .unwrap_or(target_idx);
+                    let (lo, hi) = if anchor_idx <= target_idx {
+                        (anchor_idx, target_idx)
+                    } else {
+                        (target_idx, anchor_idx)
+                    };
+                    self.selected_ids.clear();
+                    for hit in &self.assets[lo..=hi] {
+                        self.selected_ids.insert(hit.asset_id);
+                    }
+                    self.selection_focus = Some(target_hit.asset_id);
+                    if self.selection_anchor.is_none() {
+                        self.selection_anchor = Some(target_hit.asset_id);
+                    }
+                }
+            }
+            StudioCommand::MoveSelectionBy { delta, extend } => {
+                if self.assets.is_empty() {
+                    return;
+                }
+                let current_idx = self
+                    .selection_focus
+                    .and_then(|fid| self.assets.iter().position(|a| a.asset_id == fid))
+                    .unwrap_or(0);
+                let next_idx = (current_idx as isize + delta)
+                    .clamp(0, (self.assets.len() - 1) as isize)
+                    as usize;
+                if extend {
+                    if self.selection_anchor.is_none() {
+                        self.selection_anchor = Some(self.assets[current_idx].asset_id);
+                    }
+                    let anchor_idx = self
+                        .selection_anchor
+                        .and_then(|aid| self.assets.iter().position(|a| a.asset_id == aid))
+                        .unwrap_or(current_idx);
+                    let (lo, hi) = if anchor_idx <= next_idx {
+                        (anchor_idx, next_idx)
+                    } else {
+                        (next_idx, anchor_idx)
+                    };
+                    self.selected_ids.clear();
+                    for hit in &self.assets[lo..=hi] {
+                        self.selected_ids.insert(hit.asset_id);
+                    }
+                    self.selection_focus = Some(self.assets[next_idx].asset_id);
+                } else {
+                    let next_id = self.assets[next_idx].asset_id;
+                    self.selected_ids.clear();
+                    self.selected_ids.insert(next_id);
+                    self.selection_anchor = Some(next_id);
+                    self.selection_focus = Some(next_id);
+                }
+            }
             StudioCommand::SelectAllVisible => {
                 self.selected_ids = self.assets.iter().map(|a| a.asset_id).collect();
+                if self.selection_anchor.is_none() {
+                    self.selection_anchor = self.assets.first().map(|a| a.asset_id);
+                }
+                self.selection_focus = self.assets.last().map(|a| a.asset_id);
             }
             StudioCommand::ClearSelection => {
                 self.selected_ids.clear();
+                self.selection_anchor = None;
+                self.selection_focus = None;
+            }
+            StudioCommand::CopyAssetPathsFromClick(clicked_id) => {
+                let paths: Vec<PathBuf> = if self.selected_ids.len() > 1
+                    && self.selected_ids.contains(&clicked_id)
+                {
+                    resolve_selected_primary_paths(self)
+                } else if let Some(hit) = self.assets.iter().find(|a| a.asset_id == clicked_id) {
+                    vec![hit.primary_path.clone()]
+                } else {
+                    Vec::new()
+                };
+                if !paths.is_empty() {
+                    self.copy_paths_to_clipboard(&paths);
+                }
+            }
+            StudioCommand::CopySelectedPaths => {
+                let paths = resolve_selected_primary_paths(self);
+                if !paths.is_empty() {
+                    self.copy_paths_to_clipboard(&paths);
+                }
+            }
+            StudioCommand::CopySpecificPath(path) => {
+                self.copy_paths_to_clipboard(&[path]);
+            }
+            StudioCommand::GroupSelectedIntoStack => {
+                let ids: Vec<AssetId> = self
+                    .assets
+                    .iter()
+                    .filter(|a| self.selected_ids.contains(&a.asset_id))
+                    .map(|a| a.asset_id)
+                    .collect();
+                if ids.len() < 2 {
+                    self.set_error("Select at least 2 assets to group into a stack.");
+                } else {
+                    match bridge.group_into_stack(&ids) {
+                        Ok(stack) => {
+                            self.push_toast(
+                                format!(
+                                    "Created stack \"{}\" ({} variants)",
+                                    stack.title,
+                                    stack.members.len()
+                                ),
+                                ToastLevel::Success,
+                            );
+                            if let Err(err) = self.reload_from_bridge(bridge) {
+                                self.set_error(format!("Reload after stack create failed: {err}"));
+                            }
+                        }
+                        Err(err) => self.set_error(format!("Failed to create stack: {err}")),
+                    }
+                }
+            }
+            StudioCommand::SetStackCover(asset_id) => {
+                match bridge.set_asset_as_stack_cover(asset_id) {
+                    Ok(stack) => {
+                        self.push_toast(
+                            format!("Updated stack cover for \"{}\"", stack.title),
+                            ToastLevel::Success,
+                        );
+                        if let Err(err) = self.reload_from_bridge(bridge) {
+                            self.set_error(format!("Reload after set-cover failed: {err}"));
+                        }
+                    }
+                    Err(err) => self.set_error(format!("Failed to set stack cover: {err}")),
+                }
+            }
+            StudioCommand::RemoveAssetFromStack(asset_id) => {
+                match bridge.remove_asset_from_stack(asset_id) {
+                    Ok(remaining) => {
+                        let msg = if remaining.is_none() {
+                            "Removed variant and dissolved single-member stack.".to_owned()
+                        } else {
+                            "Removed variant from stack and promoted sidecar.".to_owned()
+                        };
+                        self.push_toast(msg, ToastLevel::Success);
+                        if let Err(err) = self.reload_from_bridge(bridge) {
+                            self.set_error(format!("Reload after stack remove failed: {err}"));
+                        }
+                    }
+                    Err(err) => self.set_error(format!("Failed to remove from stack: {err}")),
+                }
+            }
+            StudioCommand::TrashAssets(asset_ids) => {
+                if asset_ids.is_empty() {
+                    return;
+                }
+                match bridge.trash_assets(&asset_ids) {
+                    Ok(count) => {
+                        self.selected_ids.clear();
+                        self.push_toast(
+                            format!("Moved {count} asset(s) to Trash"),
+                            ToastLevel::Info,
+                        );
+                        if let Err(err) = self.reload_from_bridge(bridge) {
+                            self.set_error(format!("Reload after trash failed: {err}"));
+                        }
+                    }
+                    Err(err) => self.set_error(format!("Move to Trash failed: {err}")),
+                }
+            }
+            StudioCommand::OpenLightbox(asset_id) => {
+                self.active_lightbox_asset = Some(asset_id);
             }
             StudioCommand::PushToast { message, level } => {
                 self.push_toast(message, level);
@@ -622,6 +843,27 @@ impl StudioState {
             }
             StudioCommand::RequestCleanQuit => {
                 let _ = self.execute_clean_shutdown(bridge);
+            }
+        }
+    }
+
+    fn copy_paths_to_clipboard(&mut self, paths: &[PathBuf]) {
+        if paths.is_empty() {
+            return;
+        }
+        let text = format_copied_paths(paths, self.preferences.shell_quote_copied_paths);
+        match self.clipboard.set_text(&text) {
+            Ok(()) => {
+                self.last_copied_text = Some(text.clone());
+                let toast = if paths.len() == 1 {
+                    format!("Copied: {text}")
+                } else {
+                    format!("Copied {} paths", paths.len())
+                };
+                self.push_toast(toast, ToastLevel::Success);
+            }
+            Err(err) => {
+                self.set_error(format!("Clipboard copy failed: {err}"));
             }
         }
     }
