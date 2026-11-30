@@ -29,7 +29,7 @@ Apply these project-specific invariants across all slices and reviews:
   - Bind `tl daemon` strictly to loopback (`127.0.0.1`) and/or a local IPC socket (Unix domain socket / Windows Named Pipe) authenticated by a `0600` local bearer token (`daemon.token`).
   - Ship zero telemetry and zero unsolicited outbound network calls; outbound network access is permitted only for an explicit, user-initiated PhotoCraft release check/download from `storytold/photocraft` with SHA-256 verification.
   - Always isolate tests and local verification runs with temporary directories via `--config-dir` or `THUMBLIB_CONFIG_DIR` so developer home directories are never mutated.
-  - Never place Rust `CARGO_TARGET_DIR`, scratch git worktrees, or CI parity checkouts under `/tmp` (RAM-backed `tmpfs` on Linux workstations); use disk-backed `/var/tmp` or repo-local directories, keep local `CARGO_BUILD_JOBS` bounded, and remove temporary worktrees/targets after verification.
+  - Never place Rust `CARGO_TARGET_DIR`, scratch git worktrees, or CI parity checkouts under `/tmp` (RAM-backed `tmpfs` on Linux workstations); use disk-backed `/var/tmp` or repo-local directories, respect the host `~/.cargo/config.toml` parallelism cap (never override `CARGO_BUILD_JOBS` above `4`), avoid running redundant back-to-back builds across multiple Rust toolchains (use the pinned MSRV `+1.95.0` directly when checking CI parity), and remove temporary worktrees/targets after verification.
 
 ## Implement and verify
 

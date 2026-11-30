@@ -574,15 +574,11 @@ fn parse_iptc_iim(buf: &[u8], out: &mut ExtractedMetadata) -> Result<(), Metadat
             let trimmed = text.trim();
             if !trimmed.is_empty() {
                 match dataset_num {
-                    5 => {
-                        if out.title.is_none() {
-                            out.title = Some(trimmed.to_owned());
-                        }
+                    5 if out.title.is_none() => {
+                        out.title = Some(trimmed.to_owned());
                     }
-                    25 => {
-                        if !out.subjects.iter().any(|existing| existing == trimmed) {
-                            out.subjects.push(trimmed.to_owned());
-                        }
+                    25 if !out.subjects.iter().any(|existing| existing == trimmed) => {
+                        out.subjects.push(trimmed.to_owned());
                     }
                     120 if out.description.is_none() => {
                         out.description = Some(trimmed.to_owned());
