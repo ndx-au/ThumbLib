@@ -154,7 +154,7 @@ impl Default for CacheSettings {
     fn default() -> Self {
         Self {
             directory: None,
-            quota_bytes: 1 << 30,
+            quota_bytes: 2_000_000_000,
         }
     }
 }
@@ -295,6 +295,7 @@ mod tests {
         let paths = AppPaths::resolve(Some(temp.path().to_owned())).expect("paths");
         let mut config = AppConfig::load_or_create(&paths).expect("create config");
         assert_eq!(config, AppConfig::default());
+        assert_eq!(config.cache.quota_bytes, 2_000_000_000);
 
         config.watch_roots.push(temp.path().join("images"));
         config.conflict_policy = SyncConflictPolicy::ConfirmBeforeOverwritingSqlite;

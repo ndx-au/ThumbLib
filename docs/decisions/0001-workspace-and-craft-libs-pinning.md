@@ -9,8 +9,9 @@ Workslice: [P00-S01](https://github.com/ndx-au/ThumbLib/issues/1)
 ThumbLib uses a Cargo resolver 3 workspace on Rust 1.95 and Edition 2024.
 
 - `tl-core` owns headless domain, persistence, and processing. It can use
-  `craft-settings` for settings primitives and `craft-atomic` for durable
-  writes. Its dependency graph excludes the GUI stack.
+  `craft-settings` for settings primitives, `craft-atomic` for durable
+  writes, and `craft-docpath` for portable filename and relative path
+  validation. Its dependency graph excludes the GUI stack.
 - `tl-cli` owns the `tl` command line and delegates engine behavior to
   `tl-core`.
 - `tl-gui` owns the `thumblib` desktop frontend and dispatches engine
@@ -26,10 +27,11 @@ Tests may use those assertions to make failures explicit.
 ## Dependency alignment
 
 Use [craft-libs at `f9371995bc58`](https://github.com/storytold/craft-libs/tree/f9371995bc583827e4c7c48a3c83f605d0db7fc8)
-for `craft-atomic`, `craft-settings`, `craft-ui`, `craft-platform`,
-`craft-keymap`, and `craft-quit`. The upstream roles inspected for this
-workspace are atomic replacement, settings paths and disk I/O, shared
-widgets, platform services, shortcut conversion, and quit handling.
+for `craft-atomic`, `craft-docpath`, `craft-settings`, `craft-ui`,
+`craft-platform`, `craft-keymap`, and `craft-quit`. The upstream roles
+inspected for this workspace are atomic replacement, portable filename
+validation, settings paths and disk I/O, shared widgets, platform services,
+shortcut conversion, and quit handling.
 `craft-doc`, `craft-kra`, and `craft-affinity` offer bounded document,
 Krita, and Affinity readers respectively. The preview phase will select
 and enable their features as needed.

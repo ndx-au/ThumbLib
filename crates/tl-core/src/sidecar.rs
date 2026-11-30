@@ -64,7 +64,8 @@ pub enum Sidecar {
 #[derive(Deserialize)]
 struct Header {
     schema_version: u64,
-    kind: String,
+    #[serde(default)]
+    kind: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -84,10 +85,13 @@ impl Sidecar {
                 header.schema_version,
             ));
         }
-        let sidecar = match header.kind.as_str() {
+        let kind = header
+            .kind
+            .ok_or(SidecarError::InvalidContents("sidecar kind is required"))?;
+        let sidecar = match kind.as_str() {
             "asset" => Self::Asset(decode_payload(bytes)?),
             "stack" => Self::Stack(decode_payload(bytes)?),
-            _ => return Err(SidecarError::UnknownKind(header.kind)),
+            _ => return Err(SidecarError::UnknownKind(kind)),
         };
         sidecar.validate()?;
         Ok(sidecar)
@@ -248,7 +252,7 @@ fn encode_document<T: Serialize>(
 fn decode_payload<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, SidecarError> {
     let mut deserializer = serde_json::Deserializer::from_slice(bytes);
     serde_path_to_error::deserialize(&mut deserializer).map_err(|error| {
-        if matches!(error.path().iter().next_back(), Some(Segment::Map { key }) if key == "filename") {
+        if is_rendition_filename_path(error.path()) {
             return SidecarError::InvalidRelativePath {
                 location: error.path().to_string(),
                 source: error.into_inner(),
@@ -256,6 +260,26 @@ fn decode_payload<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, SidecarError> 
         }
         SidecarError::Json(error.into_inner())
     })
+}
+
+fn is_rendition_filename_path(path: &serde_path_to_error::Path) -> bool {
+    let segments: Vec<_> = path
+        .iter()
+        .map(|segment| match segment {
+            Segment::Map { key } => Some(key.as_str()),
+            Segment::Seq { .. } => None,
+            Segment::Enum { .. } | Segment::Unknown => Some(""),
+        })
+        .collect();
+    segments.as_slice() == [Some("renditions"), None, Some("filename")]
+        || segments.as_slice()
+            == [
+                Some("members"),
+                None,
+                Some("renditions"),
+                None,
+                Some("filename"),
+            ]
 }
 
 fn check_regular_file(path: &Path, allow_missing: bool) -> Result<(), SidecarError> {

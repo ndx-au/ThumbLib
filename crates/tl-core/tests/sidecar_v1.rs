@@ -110,6 +110,31 @@ fn primary_selection_uses_explicit_override_then_format_and_path() {
         renditions.pop();
     }
     assert!(primary_rendition(&renditions).is_none());
+
+    let mut raster = asset.renditions[0].clone();
+    raster.is_primary = false;
+    raster.format = RenditionFormat::Tga;
+    raster.filename = "preview.tga".parse().expect("TGA filename");
+    assert_eq!(
+        RenditionFormat::from_extension("TGA"),
+        Some(RenditionFormat::Tga)
+    );
+    let mut icon = raster.clone();
+    icon.format = RenditionFormat::Ico;
+    icon.filename = "preview.ico".parse().expect("ICO filename");
+    assert_eq!(
+        RenditionFormat::from_extension("ico"),
+        Some(RenditionFormat::Ico)
+    );
+    let mut source = raster.clone();
+    source.format = RenditionFormat::Pcraft;
+    source.filename = "source.pcraft".parse().expect("source filename");
+    assert_eq!(
+        primary_rendition(&[source, raster, icon])
+            .expect("common raster selected before layered source")
+            .format,
+        RenditionFormat::Ico
+    );
 }
 
 #[test]
@@ -215,6 +240,31 @@ fn unknown_or_missing_versions_fail_closed() {
             Err(SidecarError::Json(_))
         ));
     }
+    assert!(matches!(
+        Sidecar::decode(br#"{"schema_version":99}"#),
+        Err(SidecarError::UnsupportedSchemaVersion(99))
+    ));
+}
+
+#[test]
+fn custom_field_named_filename_is_not_reported_as_a_rendition_path_error() {
+    for fixture in [ASSET, STACK] {
+        let mut input = value(fixture);
+        input["custom_fields"]["filename"] = json!([1, 2, 3]);
+        let bytes = serde_json::to_vec(&input).expect("custom field fixture");
+        assert!(matches!(
+            Sidecar::decode(&bytes),
+            Err(SidecarError::Json(_))
+        ));
+    }
+
+    let mut stack = value(STACK);
+    stack["members"][0]["custom_fields_override"]["filename"] = Value::Null;
+    let bytes = serde_json::to_vec(&stack).expect("member custom field fixture");
+    assert!(matches!(
+        Sidecar::decode(&bytes),
+        Err(SidecarError::Json(_))
+    ));
 }
 
 #[test]

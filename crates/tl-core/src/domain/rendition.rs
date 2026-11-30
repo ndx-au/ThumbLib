@@ -42,6 +42,8 @@ pub enum RenditionFormat {
     Gif,
     Bmp,
     Tiff,
+    Tga,
+    Ico,
     Pcraft,
     Psd,
     Kra,
@@ -62,6 +64,8 @@ impl RenditionFormat {
             "gif" => Self::Gif,
             "bmp" => Self::Bmp,
             "tiff" | "tif" => Self::Tiff,
+            "tga" => Self::Tga,
+            "ico" => Self::Ico,
             "pcraft" => Self::Pcraft,
             "psd" => Self::Psd,
             "kra" => Self::Kra,
@@ -77,7 +81,14 @@ impl RenditionFormat {
             Self::Jpg => 2,
             Self::Avif => 3,
             Self::Jxl => 4,
-            Self::Heif | Self::Svg | Self::Svgz | Self::Gif | Self::Bmp | Self::Tiff => 5,
+            Self::Heif
+            | Self::Svg
+            | Self::Svgz
+            | Self::Gif
+            | Self::Bmp
+            | Self::Tiff
+            | Self::Tga
+            | Self::Ico => 5,
             Self::Pcraft | Self::Psd | Self::Kra | Self::Af => 6,
         }
     }
