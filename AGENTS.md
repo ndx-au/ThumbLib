@@ -2,14 +2,33 @@
 
 ## Start or resume
 
-Read the local product requirements document (PRD), [roadmap](ROADMAP.md), relevant decisions and recent [.progress](.progress/README.md) entries. Check the working tree, branch and destination repository. For an active phase, fetch the mapped issues and comments before choosing work. Use the PRD for product intent, the roadmap for scope and gates, GitHub issues for execution state and dotProgress for history.
+Read the authoritative [PRD](PRD.md), [roadmap](ROADMAP.md), relevant decisions under `docs/decisions/` and recent [.progress](.progress/README.md) entries. Check the working tree, branch and destination repository (`ndx-au/ThumbLib`, default branch `main`). For an active phase, fetch the mapped issues and comments before choosing work. Use [PRD.md](PRD.md) for product intent, [ROADMAP.md](ROADMAP.md) for scope and gates, GitHub issues for execution state and dotProgress for history.
 
 ## Plan the product and enter a phase
 
 1. Translate the PRD into milestones with user outcomes and qualification criteria. Give phases stable IDs starting at P00. Record each phase's dependencies, scope, entry conditions and measurable integrated exit gates. Track setup as General work until real milestones exist.
-2. At phase entry, verify prerequisites and search open and closed issues for existing work or regressions. Compose all known slices for this phase. Size each around one independently verifiable outcome. Keep later phases at roadmap level.
+2. At phase entry, verify prerequisites and search open and closed issues for existing work or regressions. Compose all known slices for this phase (using [.agents/skills/ndx-compose-workslices/SKILL.md](.agents/skills/ndx-compose-workslices/SKILL.md) where applicable). Size each around one independently verifiable outcome. Keep later phases at roadmap level.
 3. Create one issue per slice before implementation. Use the [workslice template](.github/ISSUE_TEMPLATE/workslice.md). Map each Pnn-Snn ID, issue link and dependency in the roadmap. Assign every phase deliverable and integrated gate to a slice. Make external qualification explicit at the milestone where it is needed.
 4. Reconcile state and select the earliest unblocked slice. After each verified result, refine remaining issues. Preserve IDs and history. Document scope changes, rationale and replacement mappings in the roadmap and affected issues.
+
+## ThumbLib engineering standards
+
+Apply these project-specific invariants across all slices and reviews:
+
+- **Workspace & architecture boundaries:** Build a pure-Rust Cargo workspace (Edition 2024, MSRV aligned with pinned `storytold/craft-libs`, >= 1.95) separating `tl-core`, `tl-cli`, `tl-gui` and `tl-daemon`. Keep `tl-core` strictly engine-first with zero `egui`/`eframe`/`wgpu` dependencies; keep `tl-gui` as a thin presentation and command-dispatch frontend.
+- **`storytold/craft-libs` integration:** Reuse primitives from the pinned `storytold/craft-libs` revision (`craft-ui`, `craft-settings`, `craft-atomic`, `craft-platform`, `craft-keymap`, `craft-quit`, `craft-doc`, `craft-kra`, `craft-affinity`, and other audited crates in that workspace) instead of reimplementing them. Keep `[patch.crates-io]` entries (`storytold/egui` 0.37, `storytold/winit`) and required dev-profile overrides (such as `[profile.dev.package.craft-affinity] opt-level = 1`) aligned with the pinned `craft-libs` manifest.
+- **Zero-panic & lint discipline:** Enforce `#![forbid(unsafe_code)]` (any narrow FFI/OS exception requires an ADR under `docs/decisions/`). Do not ship `unwrap()`, `expect()`, `panic!()` or `todo!()` in non-test library or binary code. Once the workspace exists in `P00`, every code slice must pass `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace`.
+- **Bounded parsing:** Enforce explicit size, pixel-dimension and nesting budgets when decoding images, SVG, layered source files, `.xmp` XML, EXIF/IPTC headers and `*.tl.json`/`*.tlstack.json` sidecars so corrupt or hostile inputs return structured errors instead of panicking or exhausting memory.
+- **Filesystem & metadata integrity:**
+  - Map folders 1:1 to real OS directories; never introduce a hidden blob vault.
+  - Never write absolute paths or parent-traversal segments (`..`) into `*.tl.json` or `*.tlstack.json`; normalize stored relative paths with forward slashes (`/`) and convert to native OS separators only for OS calls and clipboard output.
+  - Route every sidecar and `config.json` write through atomic temp-file → fsync → rename (`craft-atomic`).
+  - Stay non-destructive by default: never modify or delete legacy `.xmp` files, and never delete user image files unless the user explicitly invokes an OS Trash/Recycle Bin action (`trash` crate).
+  - Run SQLite in `WAL` mode with `synchronous = NORMAL` and `foreign_keys = ON`, and validate rolling shadow backups with `PRAGMA quick_check` before rotation.
+- **Security & test isolation:**
+  - Bind `tl daemon` strictly to loopback (`127.0.0.1`) and/or a local IPC socket (Unix domain socket / Windows Named Pipe) authenticated by a `0600` local bearer token (`daemon.token`).
+  - Ship zero telemetry and zero unsolicited outbound network calls; outbound network access is permitted only for an explicit, user-initiated PhotoCraft release check/download from `storytold/photocraft` with SHA-256 verification.
+  - Always isolate tests and local verification runs with temporary directories via `--config-dir` or `THUMBLIB_CONFIG_DIR` so developer home directories are never mutated.
 
 ## Implement and verify
 
@@ -53,4 +72,4 @@ Append exactly one entry for each meaningful session, including partial work, de
 
 ## CI runner selection
 
-Use the `linux-ci` runner group with the `ndx-linux` label for trusted general-purpose CI jobs. Reserve `lab` for jobs that need lab resources and `production` for deployment workflows. Use the manual [CI runner check](.github/workflows/ci.yml) to verify repository access.
+Use the `linux-ci` runner group with the `ndx-linux` label for trusted general-purpose Linux CI jobs (`P00`–`P05`). Reserve `lab` for jobs that need lab resources and `production` for deployment workflows. Cross-platform macOS and Windows qualification jobs in `M3` (`P05`) must document their runner/qualification environment on the owning workslice issues. Use the manual [CI runner check](.github/workflows/ci.yml) to verify repository access.
