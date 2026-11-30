@@ -4,7 +4,7 @@
   "default_branch": "main",
   "roadmap_path": "ROADMAP.md",
   "roadmap_sha256": "51086ddf6457b97d111b0a377bf8fd142176a01e37584202e185f271919683a2",
-  "reconciled_at_utc": "2026-11-30T02:08:14Z",
+  "reconciled_at_utc": "2026-11-30T02:12:32Z",
   "fetch_complete": true,
   "anomalies": {
     "missing_mappings": [],
@@ -36,11 +36,13 @@
             "Exit Gate 1 (local foundation)",
             "Exit Gate 4 (ADR-0001)"
           ],
-          "observed_state": "OPEN",
-          "state_reason": null,
-          "updated_at": "2026-11-30T01:48:50Z",
-          "comment_count": 0,
-          "evidence_links": [],
+          "observed_state": "CLOSED",
+          "state_reason": "COMPLETED",
+          "updated_at": "2026-11-30T02:12:22Z",
+          "comment_count": 1,
+          "evidence_links": [
+            "https://github.com/ndx-au/ThumbLib/issues/1#issuecomment-7266798345"
+          ],
           "blocking_evidence_links": [],
           "flags": []
         },
@@ -125,7 +127,7 @@
           "flags": []
         }
       ],
-      "earliest_eligible_slice": "P00-S01",
+      "earliest_eligible_slice": "P00-S02",
       "phase_exit_evidence_links": []
     },
     {

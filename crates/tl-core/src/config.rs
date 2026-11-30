@@ -1,0 +1,355 @@
+//! Platform paths and the versioned ThumbLib JSON settings file.
+
+mod paths;
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use craft_atomic::{NewFilePermissions, WriteOptions};
+use craft_settings::{DiskFiles, Settings, SettingsFiles};
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
+pub use craft_settings::store::MAX_CONFIG_BYTES;
+pub use paths::{AppPaths, CONFIG_DIR_ENV};
+
+#[derive(Debug, Error)]
+pub enum ConfigError {
+    #[error("{0} is empty; supply a config directory or unset the override")]
+    EmptyOverride(&'static str),
+    #[error("could not locate the platform {0} directory; set --config-dir")]
+    MissingPlatformDir(&'static str),
+    #[error("could not access {path}: {source}")]
+    Io { path: PathBuf, source: io::Error },
+    #[error("config file {0} must be a regular file")]
+    InvalidFile(PathBuf),
+    #[error("config file exceeds {MAX_CONFIG_BYTES} bytes: {0}")]
+    TooLarge(PathBuf),
+    #[error("invalid config JSON at {path}: {source}")]
+    Json {
+        path: PathBuf,
+        source: serde_json::Error,
+    },
+    #[error("unsupported config schema version {0}")]
+    UnsupportedVersion(u32),
+}
+
+impl ConfigError {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::EmptyOverride(_) => "empty_config_override",
+            Self::MissingPlatformDir(_) => "missing_platform_directory",
+            Self::Io { .. } => "config_io",
+            Self::InvalidFile(_) => "invalid_config_file",
+            Self::TooLarge(_) => "config_too_large",
+            Self::Json { .. } => "invalid_config_json",
+            Self::UnsupportedVersion(_) => "unsupported_config_schema",
+        }
+    }
+
+    fn io(path: &Path, source: io::Error) -> Self {
+        if source.kind() == io::ErrorKind::FileTooLarge {
+            return Self::TooLarge(path.to_owned());
+        }
+        Self::Io {
+            path: path.to_owned(),
+            source,
+        }
+    }
+
+    fn json(path: &Path, source: serde_json::Error) -> Self {
+        Self::Json {
+            path: path.to_owned(),
+            source,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AppConfig {
+    schema_version: u32,
+    #[serde(default)]
+    pub watch_roots: Vec<PathBuf>,
+    #[serde(default)]
+    pub conflict_policy: SyncConflictPolicy,
+    #[serde(default)]
+    pub editor: EditorSettings,
+    #[serde(default)]
+    pub shadow_backups: ShadowSettings,
+    #[serde(default)]
+    pub cache: CacheSettings,
+    #[serde(default)]
+    pub custom_field_defs: BTreeMap<String, serde_json::Value>,
+    #[serde(default)]
+    pub ui: UiPreferences,
+    #[serde(default)]
+    pub keybindings: BTreeMap<String, Vec<String>>,
+}
+
+impl Settings for AppConfig {
+    const APP_ID: &'static str = "thumblib";
+    const FOLDER_NAME: &'static str = "ThumbLib";
+    const SCHEMA_VERSION: u32 = 1;
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            schema_version: Self::SCHEMA_VERSION,
+            watch_roots: Vec::new(),
+            conflict_policy: SyncConflictPolicy::default(),
+            editor: EditorSettings::default(),
+            shadow_backups: ShadowSettings::default(),
+            cache: CacheSettings::default(),
+            custom_field_defs: BTreeMap::new(),
+            ui: UiPreferences::default(),
+            keybindings: BTreeMap::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SyncConflictPolicy {
+    #[default]
+    AutoApplyNewest,
+    ConfirmBeforeOverwritingSqlite,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EditorSettings {
+    pub photocraft_path: Option<PathBuf>,
+    pub custom_editor_path: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ShadowSettings {
+    pub on_clean_exit: bool,
+    pub interval_minutes: u32,
+    pub keep: u8,
+}
+
+impl Default for ShadowSettings {
+    fn default() -> Self {
+        Self {
+            on_clean_exit: true,
+            interval_minutes: 30,
+            keep: 7,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CacheSettings {
+    pub directory: Option<PathBuf>,
+    pub quota_bytes: u64,
+}
+
+impl Default for CacheSettings {
+    fn default() -> Self {
+        Self {
+            directory: None,
+            quota_bytes: 1 << 30,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UiPreferences {
+    pub theme: ThemePreference,
+    pub gallery_tile_size: Option<u16>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemePreference {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+impl AppConfig {
+    /// Load trusted-version settings or atomically create defaults when the file is absent.
+    /// A concurrent creator wins and its settings are loaded.
+    pub fn load_or_create(paths: &AppPaths) -> Result<Self, ConfigError> {
+        let path = &paths.config_file;
+        if let Some(config) = Self::load(path)? {
+            return Ok(config);
+        }
+        let config = Self::default();
+        let json = config.to_json(path)?;
+        DiskFiles
+            .create_dir(&paths.config_dir)
+            .map_err(|source| ConfigError::io(&paths.config_dir, source))?;
+        let result = WriteOptions::default()
+            .with_new_file_permissions(NewFilePermissions::Private)
+            .write_new(path, json.as_bytes());
+        match result {
+            Ok(()) => Ok(config),
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
+                Self::load(path)?.ok_or_else(|| ConfigError::io(path, err))
+            }
+            Err(err) => Err(ConfigError::io(path, err)),
+        }
+    }
+
+    /// Persist the whole settings document atomically via the Craft disk backend.
+    pub fn save(&self, paths: &AppPaths) -> Result<(), ConfigError> {
+        let path = &paths.config_file;
+        regular_file_exists(path)?;
+        let json = self.to_json(path)?;
+        DiskFiles
+            .create_dir(&paths.config_dir)
+            .map_err(|source| ConfigError::io(&paths.config_dir, source))?;
+        DiskFiles
+            .write(path, &json)
+            .map_err(|source| ConfigError::io(path, source))
+    }
+
+    fn load(path: &Path) -> Result<Option<Self>, ConfigError> {
+        if !regular_file_exists(path)? {
+            return Ok(None);
+        }
+        let Some(json) = DiskFiles
+            .read(path)
+            .map_err(|source| ConfigError::io(path, source))?
+        else {
+            return Ok(None);
+        };
+        let config: Self =
+            serde_json::from_str(&json).map_err(|source| ConfigError::json(path, source))?;
+        config.validate_version()?;
+        Ok(Some(config))
+    }
+
+    fn to_json(&self, path: &Path) -> Result<String, ConfigError> {
+        self.validate_version()?;
+        let mut json =
+            serde_json::to_string_pretty(self).map_err(|source| ConfigError::json(path, source))?;
+        json.push('\n');
+        if json.len() as u64 > MAX_CONFIG_BYTES {
+            return Err(ConfigError::TooLarge(path.to_owned()));
+        }
+        Ok(json)
+    }
+
+    fn validate_version(&self) -> Result<(), ConfigError> {
+        if self.schema_version != Self::SCHEMA_VERSION {
+            return Err(ConfigError::UnsupportedVersion(self.schema_version));
+        }
+        Ok(())
+    }
+}
+
+// DiskFiles uses craft-atomic, which follows symlinks. A config symlink could lead outside
+// the selected directory, and a non-regular file could block a bounded read.
+fn regular_file_exists(path: &Path) -> Result<bool, ConfigError> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_file() => Ok(true),
+        Ok(_) => Err(ConfigError::InvalidFile(path.to_owned())),
+        Err(source) if source.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(source) => Err(ConfigError::io(path, source)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn config_save_and_reload_preserves_every_field() {
+        let temp = tempfile::tempdir().expect("temp config");
+        let paths = AppPaths::resolve(Some(temp.path().to_owned())).expect("paths");
+        let mut config = AppConfig::load_or_create(&paths).expect("create config");
+        assert_eq!(config, AppConfig::default());
+
+        config.watch_roots.push(temp.path().join("images"));
+        config.conflict_policy = SyncConflictPolicy::ConfirmBeforeOverwritingSqlite;
+        config.editor = EditorSettings {
+            photocraft_path: Some("editors/PhotoCraft".into()),
+            custom_editor_path: Some("editors/custom".into()),
+        };
+        config.shadow_backups = ShadowSettings {
+            on_clean_exit: false,
+            interval_minutes: 15,
+            keep: 5,
+        };
+        config.cache = CacheSettings {
+            directory: Some("fast-cache".into()),
+            quota_bytes: 100_000,
+        };
+        config
+            .custom_field_defs
+            .insert("reviewed".into(), serde_json::json!({"type": "boolean"}));
+        config.ui = UiPreferences {
+            theme: ThemePreference::Dark,
+            gallery_tile_size: Some(192),
+        };
+        config.keybindings.insert(
+            "copy-path".into(),
+            vec!["Alt+C".into(), "Ctrl+Shift+C".into()],
+        );
+
+        config.save(&paths).expect("save config");
+        assert_eq!(
+            AppConfig::load_or_create(&paths).expect("reload config"),
+            config
+        );
+        assert_eq!(fs::read_dir(temp.path()).expect("config files").count(), 1);
+
+        let mut paths = paths;
+        paths.apply_cache_settings(&config);
+        assert_eq!(paths.preview_cache, temp.path().join("fast-cache/previews"));
+    }
+
+    #[test]
+    fn config_concurrent_initializers_observe_one_complete_file() {
+        let temp = tempfile::tempdir().expect("temp config");
+        let paths = AppPaths::resolve(Some(temp.path().join("config"))).expect("paths");
+        let barrier = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            let worker = || {
+                barrier.wait();
+                AppConfig::load_or_create(&paths).expect("create or load")
+            };
+            let first = scope.spawn(worker);
+            let second = scope.spawn(worker);
+            assert_eq!(first.join().expect("first result"), AppConfig::default());
+            assert_eq!(second.join().expect("second result"), AppConfig::default());
+        });
+        assert_eq!(
+            fs::read_dir(&paths.config_dir)
+                .expect("config files")
+                .count(),
+            1
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn config_rejects_a_symlink_to_another_directory() {
+        let temp = tempfile::tempdir().expect("temp config");
+        let paths = AppPaths::resolve(Some(temp.path().join("config"))).expect("paths");
+        let outside = temp.path().join("external.json");
+        fs::write(&outside, b"untouched").expect("create sentinel");
+        fs::create_dir(&paths.config_dir).expect("create config directory");
+        std::os::unix::fs::symlink(&outside, &paths.config_file).expect("symlink config");
+
+        assert!(matches!(
+            AppConfig::load_or_create(&paths),
+            Err(ConfigError::InvalidFile(_))
+        ));
+        assert!(matches!(
+            AppConfig::default().save(&paths),
+            Err(ConfigError::InvalidFile(_))
+        ));
+        assert_eq!(fs::read(outside).expect("read sentinel"), b"untouched");
+    }
+}

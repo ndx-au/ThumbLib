@@ -56,7 +56,7 @@ Target toolchain: **Rust (Edition 2024, MSRV >= 1.95)**, `egui` 0.37 / `eframe` 
 | **macOS** | `~/Library/Application Support/ThumbLib/` | `~/Library/Caches/ThumbLib/` |
 | **Windows** | `%APPDATA%\ThumbLib\` | `%LOCALAPPDATA%\ThumbLib\Cache\` |
 
-Override the config directory at runtime or in tests with `THUMBLIB_CONFIG_DIR` or `--config-dir`.
+Run `tl config paths --json` to initialize or read `config.json` and see the effective database, shadow, token, and cache paths. A `--config-dir <path>` flag takes precedence over `THUMBLIB_CONFIG_DIR`. Either override places the default cache under the same directory. An empty environment override returns an error. Set `cache.directory` in `config.json` to use a different cache location.
 
 ---
 

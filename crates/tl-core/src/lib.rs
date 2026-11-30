@@ -4,3 +4,5 @@
 )]
 
 //! The headless ThumbLib engine and portable data contracts.
+
+pub mod config;
