@@ -10,4 +10,18 @@ publish = false
 workspace = true
 
 [dependencies]
+axum.workspace = true
+chrono.workspace = true
+craft-atomic.workspace = true
+getrandom.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+subtle.workspace = true
+thiserror.workspace = true
 tl-core.workspace = true
+tokio.workspace = true
+ureq.workspace = true
+
+[dev-dependencies]
+image.workspace = true
+tempfile.workspace = true

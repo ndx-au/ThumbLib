@@ -15,6 +15,8 @@ pub struct AppPaths {
     pub database: PathBuf,
     pub shadow_dir: PathBuf,
     pub daemon_token: PathBuf,
+    pub daemon_pid: PathBuf,
+    pub daemon_socket: PathBuf,
     pub cache_dir: PathBuf,
     pub preview_cache: PathBuf,
 }
@@ -78,6 +80,8 @@ impl AppPaths {
             database: config_dir.join("thumblib.sqlite"),
             shadow_dir: config_dir.join("shadows"),
             daemon_token: config_dir.join("daemon.token"),
+            daemon_pid: config_dir.join("daemon.pid"),
+            daemon_socket: config_dir.join("daemon.sock"),
             preview_cache: cache_dir.join("previews"),
             config_dir,
             cache_dir,
@@ -159,6 +163,8 @@ mod tests {
                 paths.database,
                 paths.shadow_dir,
                 paths.daemon_token,
+                paths.daemon_pid,
+                paths.daemon_socket,
                 paths.cache_dir,
                 paths.preview_cache,
             ] {

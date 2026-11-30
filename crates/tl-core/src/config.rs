@@ -90,6 +90,8 @@ pub struct AppConfig {
     pub keybindings: BTreeMap<String, Vec<String>>,
     #[serde(default)]
     pub import: ImportSettings,
+    #[serde(default)]
+    pub daemon: DaemonSettings,
 }
 
 impl Settings for AppConfig {
@@ -111,6 +113,7 @@ impl Default for AppConfig {
             ui: UiPreferences::default(),
             keybindings: BTreeMap::new(),
             import: ImportSettings::default(),
+            daemon: DaemonSettings::default(),
         }
     }
 }
@@ -362,6 +365,110 @@ impl ImportSettings {
         }
         Some((false, trimmed.to_owned()))
     }
+}
+
+/// Default loopback HTTP bind address for `tl daemon` (PRD §6.4).
+pub const DEFAULT_DAEMON_BIND_ADDR: &str = "127.0.0.1:47821";
+/// Default debounce window for the daemon-owned `notify` watcher in milliseconds.
+pub const DEFAULT_DAEMON_WATCHER_DEBOUNCE_MS: u64 = 250;
+
+fn default_daemon_bind_addr() -> String {
+    DEFAULT_DAEMON_BIND_ADDR.to_owned()
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_daemon_watcher_debounce_ms() -> u64 {
+    DEFAULT_DAEMON_WATCHER_DEBOUNCE_MS
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DaemonSettings {
+    /// Loopback-only HTTP bind address (`127.0.0.1:<port>` or `[::1]:<port>`).
+    #[serde(default = "default_daemon_bind_addr")]
+    pub bind_addr: String,
+    /// Enable the local IPC socket (Unix domain socket on Unix; Named Pipe on Windows).
+    #[serde(default = "default_true")]
+    pub enable_ipc_socket: bool,
+    /// Optional custom Unix domain socket path; defaults to `<config-dir>/daemon.sock`.
+    pub ipc_socket_path: Option<PathBuf>,
+    /// Optional Windows Named Pipe name override (e.g. `\\.\pipe\thumblib`).
+    pub named_pipe_name: Option<String>,
+    /// Debounce window in milliseconds for the daemon-owned `notify` watcher.
+    #[serde(default = "default_daemon_watcher_debounce_ms")]
+    pub watcher_debounce_ms: u64,
+    /// Optional preview worker thread count override (defaults to `max(1, num_cpus - 1)`).
+    pub preview_workers: Option<usize>,
+}
+
+impl Default for DaemonSettings {
+    fn default() -> Self {
+        Self {
+            bind_addr: default_daemon_bind_addr(),
+            enable_ipc_socket: true,
+            ipc_socket_path: None,
+            named_pipe_name: None,
+            watcher_debounce_ms: DEFAULT_DAEMON_WATCHER_DEBOUNCE_MS,
+            preview_workers: None,
+        }
+    }
+}
+
+impl DaemonSettings {
+    /// Effective Unix domain socket path for local IPC, if enabled.
+    pub fn effective_ipc_socket(&self, paths: &AppPaths) -> Option<PathBuf> {
+        if !self.enable_ipc_socket {
+            return None;
+        }
+        Some(
+            self.ipc_socket_path
+                .clone()
+                .unwrap_or_else(|| paths.daemon_socket.clone()),
+        )
+    }
+
+    /// Deterministic Windows Named Pipe name for this config directory.
+    pub fn effective_named_pipe_name(&self, paths: &AppPaths) -> String {
+        if let Some(custom) = &self.named_pipe_name
+            && !custom.trim().is_empty()
+        {
+            return custom.clone();
+        }
+        let digest = blake3::hash(paths.config_dir.to_string_lossy().as_bytes()).to_hex();
+        format!(r"\\.\pipe\thumblib-{}", &digest[..16])
+    }
+
+    /// Effective bounded preview worker count (`max(1, available_parallelism - 1)` by default).
+    pub fn effective_preview_workers(&self) -> usize {
+        self.preview_workers
+            .unwrap_or_else(|| {
+                std::thread::available_parallelism()
+                    .map(|n| n.get().saturating_sub(1))
+                    .unwrap_or(1)
+            })
+            .max(1)
+    }
+}
+
+/// Parse and strictly validate that a daemon bind address is a loopback IP socket address.
+///
+/// Rejects `0.0.0.0`, `::`, LAN/public IPs, and hostnames before any socket is opened.
+pub fn parse_loopback_bind_addr(raw: &str) -> Result<std::net::SocketAddr, String> {
+    let trimmed = raw.trim();
+    let addr: std::net::SocketAddr = trimmed.parse().map_err(|err| {
+        format!(
+            "invalid daemon bind address `{trimmed}`: {err}; expected a loopback IP:port such as 127.0.0.1:47821 or [::1]:47821"
+        )
+    })?;
+    if !addr.ip().is_loopback() {
+        return Err(format!(
+            "refusing non-loopback daemon bind address `{addr}`: ThumbLib daemon binds strictly to loopback (127.0.0.1 or ::1)"
+        ));
+    }
+    Ok(addr)
 }
 
 impl AppConfig {

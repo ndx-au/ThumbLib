@@ -157,6 +157,25 @@ const OP_ALLOWED_FIELDS: &[&str] = &[
     "blake3",
     "trashed_original",
 ];
+const DAEMON_ALLOWED_FIELDS: &[&str] = &[
+    "running",
+    "status",
+    "pid",
+    "bind_addr",
+    "ipc_socket",
+    "token_path",
+    "pid_path",
+    "db_ok",
+    "active_roots",
+    "sync_queue_depth",
+    "dirty",
+    "pending_conflicts",
+    "preview_workers",
+    "version",
+    "stopped",
+    "cleaned_stale",
+    "shadow_backup",
+];
 
 #[derive(Parser)]
 #[command(name = "tl", version, about = "ThumbLib visual asset manager")]
@@ -249,6 +268,11 @@ enum Command {
         #[command(subcommand)]
         command: FieldCommand,
     },
+    /// Manage the local ThumbLib daemon (`start`, `status`, `stop`).
+    Daemon {
+        #[command(subcommand)]
+        command: DaemonCommand,
+    },
     /// Author chronological agent or creator notes on an asset.
     Note {
         #[command(subcommand)]
@@ -337,6 +361,23 @@ enum OpCommand {
 enum ConfigCommand {
     /// Initialize or read settings and report the effective application paths.
     Paths,
+}
+
+#[derive(Subcommand)]
+enum DaemonCommand {
+    /// Start the local loopback/IPC daemon.
+    Start {
+        /// Run in the foreground instead of spawning a detached background daemon.
+        #[arg(long)]
+        foreground: bool,
+        /// Optional loopback bind address override (e.g. `127.0.0.1:47821` or `127.0.0.1:0`).
+        #[arg(long)]
+        bind: Option<String>,
+    },
+    /// Check daemon running state, PID, endpoints, and SQLite health.
+    Status,
+    /// Gracefully stop the running daemon, flushing any dirty shadow backup.
+    Stop,
 }
 
 #[derive(Subcommand)]
@@ -525,6 +566,255 @@ fn main() -> ExitCode {
         }
         Some(Command::Op { command }) => run_op(args.config_dir, command, json, fields),
         Some(Command::Db { command }) => run_db(args.config_dir, command, json, fields),
+        Some(Command::Daemon { command }) => run_daemon(args.config_dir, command, json, fields),
+    }
+}
+
+fn run_daemon(
+    config_dir: Option<PathBuf>,
+    command: DaemonCommand,
+    json: bool,
+    fields: Option<&str>,
+) -> ExitCode {
+    let projected = match parse_and_validate_fields(fields, DAEMON_ALLOWED_FIELDS) {
+        Ok(f) => f,
+        Err(err) => return report_error(json, err.code, &err.message),
+    };
+    let (paths, config) = match config_paths(config_dir) {
+        Ok(pair) => pair,
+        Err(error) => return report_error(json, error.code(), &error),
+    };
+
+    match command {
+        DaemonCommand::Start { foreground, bind } => {
+            let effective_bind = bind.as_deref().unwrap_or(&config.daemon.bind_addr);
+            if let Err(msg) = tl_core::config::parse_loopback_bind_addr(effective_bind) {
+                return report_error(json, "invalid_bind_address", &msg);
+            }
+            if foreground {
+                let rt = match tokio::runtime::Builder::new_multi_thread()
+                    .enable_all()
+                    .build()
+                {
+                    Ok(rt) => rt,
+                    Err(err) => return report_error(json, "runtime_init", &err),
+                };
+                return rt.block_on(async move {
+                    let handle =
+                        match tl_daemon::start_daemon(paths.clone(), config, bind.as_deref()).await
+                        {
+                            Ok(h) => h,
+                            Err(err) => return report_error(json, err.code(), &err),
+                        };
+                    match handle.wait_for_shutdown().await {
+                        Ok(_) => ExitCode::SUCCESS,
+                        Err(err) => report_error(json, err.code(), &err),
+                    }
+                });
+            }
+
+            let configured_socket = config.daemon.effective_ipc_socket(&paths);
+            match tl_daemon::inspect_or_clean_stale_pid(&paths, configured_socket.as_deref()) {
+                Ok(Some(existing)) => {
+                    return report_error(
+                        json,
+                        "daemon_already_running",
+                        &format!(
+                            "daemon is already running (pid {} on {})",
+                            existing.pid, existing.bind_addr
+                        ),
+                    );
+                }
+                Ok(None) => {}
+                Err(err) => return report_error(json, err.code(), &err),
+            }
+
+            let exe = match std::env::current_exe() {
+                Ok(exe) => exe,
+                Err(err) => return report_error(json, "daemon_spawn", &err),
+            };
+            let mut child_cmd = std::process::Command::new(exe);
+            child_cmd
+                .arg("--config-dir")
+                .arg(&paths.config_dir)
+                .arg("daemon")
+                .arg("start")
+                .arg("--foreground");
+            if let Some(bind_addr) = &bind {
+                child_cmd.arg("--bind").arg(bind_addr);
+            }
+            child_cmd
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null());
+
+            let mut child = match child_cmd.spawn() {
+                Ok(c) => c,
+                Err(err) => return report_error(json, "daemon_spawn", &err),
+            };
+
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while std::time::Instant::now() < deadline {
+                if let Ok(Some(status)) = child.try_wait() {
+                    return report_error(
+                        json,
+                        "daemon_start_failed",
+                        &format!("background daemon exited immediately with {status}"),
+                    );
+                }
+                if let Ok(Some(pid_info)) = tl_daemon::read_pid_info(&paths)
+                    && pid_info.pid == child.id()
+                    && let Ok(token) = tl_daemon::auth::read_daemon_token(&paths.daemon_token)
+                    && let Ok(health) = tl_daemon::fetch_health_http(&pid_info.bind_addr, &token)
+                {
+                    let payload = serde_json::json!({
+                        "running": true,
+                        "status": health.status,
+                        "pid": health.pid,
+                        "bind_addr": health.bind_addr,
+                        "ipc_socket": health.ipc_socket,
+                        "token_path": paths.daemon_token.display().to_string(),
+                        "pid_path": paths.daemon_pid.display().to_string(),
+                        "db_ok": health.db_ok,
+                        "active_roots": health.active_roots,
+                        "sync_queue_depth": health.sync_queue_depth,
+                        "dirty": health.dirty,
+                        "pending_conflicts": health.pending_conflicts,
+                        "preview_workers": health.preview_workers,
+                        "version": health.version,
+                    });
+                    return emit_output(json, projected.as_deref(), &payload, || {
+                        format!(
+                            "ThumbLib daemon started (pid {}, listening on {})",
+                            health.pid, health.bind_addr
+                        )
+                    });
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            report_error(
+                json,
+                "daemon_start_timeout",
+                &"timed out waiting for daemon health endpoint to become ready",
+            )
+        }
+        DaemonCommand::Status => {
+            let configured_socket = config.daemon.effective_ipc_socket(&paths);
+            let pid_info =
+                match tl_daemon::inspect_or_clean_stale_pid(&paths, configured_socket.as_deref()) {
+                    Ok(info) => info,
+                    Err(err) => return report_error(json, err.code(), &err),
+                };
+            let Some(info) = pid_info else {
+                let db_ok = verify_database(&paths.database)
+                    .map(|r| r.ok)
+                    .unwrap_or(false);
+                let payload = serde_json::json!({
+                    "running": false,
+                    "status": "stopped",
+                    "pid": serde_json::Value::Null,
+                    "bind_addr": config.daemon.bind_addr,
+                    "ipc_socket": configured_socket.map(|p| p.display().to_string()),
+                    "token_path": paths.daemon_token.display().to_string(),
+                    "pid_path": paths.daemon_pid.display().to_string(),
+                    "db_ok": db_ok,
+                    "active_roots": 0,
+                    "sync_queue_depth": 0,
+                    "version": env!("CARGO_PKG_VERSION"),
+                });
+                return emit_output(json, projected.as_deref(), &payload, || {
+                    "ThumbLib daemon is stopped".to_owned()
+                });
+            };
+
+            let token = match tl_daemon::auth::read_daemon_token(&paths.daemon_token) {
+                Ok(t) => t,
+                Err(err) => return report_error(json, err.code(), &err),
+            };
+            match tl_daemon::fetch_health_http(&info.bind_addr, &token) {
+                Ok(health) => {
+                    let payload = serde_json::json!({
+                        "running": true,
+                        "status": health.status,
+                        "pid": health.pid,
+                        "bind_addr": health.bind_addr,
+                        "ipc_socket": health.ipc_socket,
+                        "token_path": paths.daemon_token.display().to_string(),
+                        "pid_path": paths.daemon_pid.display().to_string(),
+                        "db_ok": health.db_ok,
+                        "active_roots": health.active_roots,
+                        "sync_queue_depth": health.sync_queue_depth,
+                        "dirty": health.dirty,
+                        "pending_conflicts": health.pending_conflicts,
+                        "preview_workers": health.preview_workers,
+                        "version": health.version,
+                    });
+                    emit_output(json, projected.as_deref(), &payload, || {
+                        format!(
+                            "ThumbLib daemon running (pid {}, bind {}, db_ok={}, roots={})",
+                            health.pid, health.bind_addr, health.db_ok, health.active_roots
+                        )
+                    })
+                }
+                Err(err) => report_error(json, err.code(), &err),
+            }
+        }
+        DaemonCommand::Stop => {
+            let configured_socket = config.daemon.effective_ipc_socket(&paths);
+            let had_pid_file = paths.daemon_pid.exists();
+            let pid_info =
+                match tl_daemon::inspect_or_clean_stale_pid(&paths, configured_socket.as_deref()) {
+                    Ok(info) => info,
+                    Err(err) => return report_error(json, err.code(), &err),
+                };
+            let Some(info) = pid_info else {
+                let payload = serde_json::json!({
+                    "running": false,
+                    "stopped": true,
+                    "cleaned_stale": had_pid_file,
+                    "pid": serde_json::Value::Null,
+                });
+                return emit_output(json, projected.as_deref(), &payload, || {
+                    if had_pid_file {
+                        "Cleaned stale ThumbLib daemon PID/socket files".to_owned()
+                    } else {
+                        "ThumbLib daemon is not running".to_owned()
+                    }
+                });
+            };
+
+            let token = match tl_daemon::auth::read_daemon_token(&paths.daemon_token) {
+                Ok(t) => t,
+                Err(err) => return report_error(json, err.code(), &err),
+            };
+            if let Err(err) = tl_daemon::request_shutdown_http(&info.bind_addr, &token) {
+                return report_error(json, err.code(), &err);
+            }
+
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while std::time::Instant::now() < deadline {
+                if !tl_daemon::is_process_alive(info.pid) && !paths.daemon_pid.exists() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            if !tl_daemon::is_process_alive(info.pid) {
+                tl_daemon::cleanup_pid_and_socket(
+                    &paths,
+                    info.ipc_socket.as_deref().map(std::path::Path::new),
+                );
+            }
+            let payload = serde_json::json!({
+                "running": false,
+                "stopped": true,
+                "cleaned_stale": false,
+                "pid": info.pid,
+                "bind_addr": info.bind_addr,
+            });
+            emit_output(json, projected.as_deref(), &payload, || {
+                format!("Stopped ThumbLib daemon (pid {})", info.pid)
+            })
+        }
     }
 }
 

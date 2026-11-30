@@ -10,6 +10,8 @@ repository = "https://github.com/ndx-au/ThumbLib"
 
 [workspace.dependencies]
 tl-core = { path = "crates/tl-core" }
+tl-daemon = { path = "crates/tl-daemon" }
+axum = "0.8"
 clap = { version = "4.5", features = ["derive"] }
 craft-affinity = { git = "https://github.com/storytold/craft-libs", rev = "f9371995bc583827e4c7c48a3c83f605d0db7fc8" }
 craft-atomic = { git = "https://github.com/storytold/craft-libs", rev = "f9371995bc583827e4c7c48a3c83f605d0db7fc8" }
@@ -41,8 +43,12 @@ egui_ltreeview = "=0.10.0"
 rusqlite = { version = "0.37", features = ["bundled", "backup"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+subtle = "2"
 tempfile = "3"
 thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time", "io-util"] }
+getrandom = "0.3"
+chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

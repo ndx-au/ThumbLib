@@ -3,4 +3,46 @@
     deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::todo)
 )]
 
-//! Local service integration for the ThumbLib engine.
+//! Local loopback daemon, single-writer SQLite coordinator, REST/SSE API, and MCP server
+//! for the ThumbLib engine (`ADR-0006`).
+
+pub mod auth;
+pub mod coordinator;
+pub mod error;
+pub mod events;
+pub mod lifecycle;
+pub mod server;
+
+pub use coordinator::{CoordinatorContext, DbCoordinator, HealthSnapshot};
+pub use error::DaemonError;
+pub use events::{DaemonEvent, DaemonEventKind, EventBus};
+pub use lifecycle::{
+    DaemonPidInfo, cleanup_pid_and_socket, inspect_or_clean_stale_pid, is_process_alive,
+    read_pid_info, write_pid_info,
+};
+pub use server::{DaemonHandle, start_daemon};
+
+/// Query `GET /v1/health` over loopback HTTP using the bearer token from `daemon.token`.
+pub fn fetch_health_http(bind_addr: &str, token: &str) -> Result<HealthSnapshot, DaemonError> {
+    let url = format!("http://{bind_addr}/v1/health");
+    let resp = ureq::get(&url)
+        .header("Authorization", &format!("Bearer {token}"))
+        .call()
+        .map_err(|err| DaemonError::Transport(format!("GET {url} failed: {err}")))?;
+    let body = resp
+        .into_body()
+        .read_to_string()
+        .map_err(|err| DaemonError::Transport(format!("failed reading health body: {err}")))?;
+    serde_json::from_str::<HealthSnapshot>(&body)
+        .map_err(|err| DaemonError::Transport(format!("invalid health JSON: {err}")))
+}
+
+/// Request graceful shutdown via authenticated `POST /v1/shutdown`.
+pub fn request_shutdown_http(bind_addr: &str, token: &str) -> Result<(), DaemonError> {
+    let url = format!("http://{bind_addr}/v1/shutdown");
+    ureq::post(&url)
+        .header("Authorization", &format!("Bearer {token}"))
+        .send_empty()
+        .map_err(|err| DaemonError::Transport(format!("POST {url} failed: {err}")))?;
+    Ok(())
+}
