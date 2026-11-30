@@ -1,0 +1,63 @@
+name: Rust CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  workspace:
+    # The self-hosted runner executes code from trusted branches in this repository.
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on:
+      group: linux-ci
+      labels: ndx-linux
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Check the Rust workspace
+        shell: bash
+        env:
+          RUST_VERSION: "1.95.0"
+          CARGO_BUILD_JOBS: "4"
+          CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+        run: |
+          set -euo pipefail
+          echo "Running on $RUNNER_NAME ($RUNNER_OS/$RUNNER_ARCH)"
+          cc --version
+          git --version
+
+          ci_dir="$GITHUB_WORKSPACE/target/ci"
+          rustup_bin="$(command -v rustup || true)"
+          export RUSTUP_HOME="$ci_dir/rustup" CARGO_HOME="$ci_dir/cargo"
+          export HOME="$ci_dir/home" TMPDIR="$ci_dir/tmp"
+          export XDG_CONFIG_HOME="$HOME/.config" XDG_CACHE_HOME="$HOME/.cache"
+          export THUMBLIB_CONFIG_DIR="$ci_dir/thumblib"
+          mkdir -p "$HOME" "$TMPDIR" "$THUMBLIB_CONFIG_DIR"
+
+          if [[ -z "$rustup_bin" ]]; then
+            curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs -o "$ci_dir/rustup-init.sh"
+            sh "$ci_dir/rustup-init.sh" -y --no-modify-path --default-toolchain none
+            rustup_bin="$CARGO_HOME/bin/rustup"
+          fi
+
+          "$rustup_bin" toolchain install "$RUST_VERSION" --profile minimal --component rustfmt --component clippy
+          "$rustup_bin" run "$RUST_VERSION" rustc --version
+          cargo_ci() { "$rustup_bin" run "$RUST_VERSION" cargo "$@"; }
+
+          cargo_ci fmt --all -- --check
+          cargo_ci clippy --locked --workspace --all-targets -- -D warnings
+          cargo_ci test --locked --workspace
+
+          core_tree="$(cargo_ci tree --locked -p tl-core)"
+          if grep -Ei '(egui|eframe|wgpu|ltreeview)' <<< "$core_tree"; then
+            echo "::error::tl-core depends on the GUI stack"
+            exit 1
+          fi
