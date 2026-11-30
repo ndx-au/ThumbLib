@@ -4636,6 +4636,7 @@ dependencies = [
 name = "tl-cli"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "clap",
  "serde",
  "serde_json",

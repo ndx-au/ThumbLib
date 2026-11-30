@@ -416,6 +416,17 @@ pub struct AgentNote {
     pub body: String,
 }
 
+impl AgentNote {
+    pub fn new(author: String, body: String) -> Self {
+        Self {
+            id: NoteId::new(),
+            author,
+            created_at: Utc::now(),
+            body,
+        }
+    }
+}
+
 mod rfc3339_utc {
     use chrono::{DateTime, Datelike, Utc};
     use serde::{Deserialize, Deserializer, Serialize, Serializer};

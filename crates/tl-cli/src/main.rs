@@ -3,16 +3,139 @@
     deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::todo)
 )]
 
+mod projection;
+
 use std::fmt::Display;
 use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
+use serde::Serialize;
 use tl_core::config::{AppConfig, AppPaths, ConfigError};
-use tl_core::storage::{
-    rebuild_from_sidecars, restore_from_shadow, shadow_backup, verify_database,
+use tl_core::domain::{AgentNote, AssetId, CustomFieldDef, CustomFieldType, StackId, TagNamespace};
+use tl_core::import::{ImportOptions, import_folder};
+use tl_core::stacks::{
+    add_to_stack, create_stack, remove_from_stack, set_stack_cover, write_through_asset,
 };
+use tl_core::storage::{
+    AssetQuery, EntityKind, FieldPredicate, LibraryDb, rebuild_from_sidecars, restore_from_shadow,
+    shadow_backup, verify_database,
+};
+use tl_core::sync::{SyncMode, sync_library};
+
+use crate::projection::{parse_and_validate_fields, project_value};
+
+const QUERY_ALLOWED_FIELDS: &[&str] = &[
+    "asset_id",
+    "stem",
+    "title",
+    "folder",
+    "path",
+    "primary_path",
+    "primary_rel_path",
+    "sidecar_rel_path",
+    "stack_id",
+    "variant_label",
+    "state",
+    "tags",
+    "custom_fields",
+    "updated_at",
+    "snippet",
+];
+
+const INFO_ALLOWED_FIELDS: &[&str] = &[
+    "asset_id",
+    "root_id",
+    "root_path",
+    "folder_id",
+    "folder",
+    "stem",
+    "title",
+    "path",
+    "primary_path",
+    "sidecar_path",
+    "sidecar_rel_path",
+    "stack_id",
+    "variant_label",
+    "stack_order",
+    "parent_asset_id",
+    "state",
+    "tags",
+    "custom_fields",
+    "renditions",
+    "updated_at",
+    "agent_notes",
+    "stack",
+];
+
+const ROOT_ALLOWED_FIELDS: &[&str] = &["id", "label", "abs_path", "created_at"];
+const FIELD_DEF_ALLOWED_FIELDS: &[&str] = &["key", "label", "field_type", "options", "sort_order"];
+const STACK_ALLOWED_FIELDS: &[&str] = &[
+    "stack_id",
+    "title",
+    "cover_asset_id",
+    "sidecar_rel_path",
+    "updated_at",
+    "tags",
+    "custom_fields",
+    "agent_notes",
+    "members",
+];
+const IMPORT_ALLOWED_FIELDS: &[&str] = &[
+    "root_path",
+    "imported_folder",
+    "dry_run",
+    "parse_xmp",
+    "folders_scanned",
+    "assets_created",
+    "existing_sidecars_ingested",
+    "renditions_indexed",
+    "planned",
+    "warnings",
+];
+const SYNC_ALLOWED_FIELDS: &[&str] = &[
+    "mode",
+    "roots_scanned",
+    "sidecars_checked",
+    "applied_from_disk",
+    "applied_from_db",
+    "pending_confirmation",
+    "conflicts",
+    "warnings",
+];
+const DB_ALLOWED_FIELDS: &[&str] = &[
+    "database",
+    "ok",
+    "quick_check",
+    "foreign_key_violations",
+    "fts_integrity_ok",
+    "pragmas",
+    "table_counts",
+    "backup_path",
+    "kept_slots",
+    "bytes",
+    "restored_from",
+    "verify",
+    "roots_scanned",
+    "asset_sidecars",
+    "stack_sidecars",
+    "assets_indexed",
+    "fts_rows",
+    "warnings",
+];
+const MUTATION_ALLOWED_FIELDS: &[&str] = &[
+    "asset_id",
+    "updated_at",
+    "namespace",
+    "tags",
+    "key",
+    "value",
+    "note",
+    "removed",
+    "dissolved",
+    "stack",
+];
 
 #[derive(Parser)]
 #[command(name = "tl", version, about = "ThumbLib visual asset manager")]
@@ -20,6 +143,12 @@ struct Args {
     /// Override the ThumbLib configuration directory.
     #[arg(long, global = true)]
     config_dir: Option<PathBuf>,
+    /// Write compact single-line JSON to standard output.
+    #[arg(long, global = true)]
+    json: bool,
+    /// Restrict JSON output strictly to a comma-separated list of allowed fields.
+    #[arg(long, global = true)]
+    fields: Option<String>,
     #[command(subcommand)]
     command: Option<Command>,
 }
@@ -31,6 +160,75 @@ enum Command {
         #[command(subcommand)]
         command: ConfigCommand,
     },
+    /// Manage registered Library Roots.
+    Roots {
+        #[command(subcommand)]
+        command: RootsCommand,
+    },
+    /// Recursively import a folder, grouping stems and optionally ingesting legacy .xmp/EXIF/IPTC.
+    Import {
+        folder: PathBuf,
+        #[arg(long)]
+        parse_xmp: bool,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Synchronize SQLite and on-disk *.tl.json / *.tlstack.json sidecars.
+    Sync {
+        #[arg(long, conflicts_with_all = ["prefer_db", "report"])]
+        prefer_disk: bool,
+        #[arg(long, conflicts_with_all = ["prefer_disk", "report"])]
+        prefer_db: bool,
+        #[arg(long, conflicts_with_all = ["prefer_disk", "prefer_db"])]
+        report: bool,
+    },
+    /// Query indexed thumbnails via filters and FTS5 full-text search.
+    Query {
+        #[arg(long)]
+        folder: Option<String>,
+        #[arg(long = "collection")]
+        collections: Vec<String>,
+        #[arg(long = "state")]
+        states: Vec<String>,
+        #[arg(long = "tag")]
+        tags: Vec<String>,
+        #[arg(long = "field")]
+        field_filters: Vec<String>,
+        #[arg(long)]
+        text: Option<String>,
+        #[arg(long)]
+        stacks_only: bool,
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+    },
+    /// Inspect a single logical asset by AssetId or path.
+    Info {
+        target: String,
+        #[arg(long)]
+        include_notes: bool,
+        #[arg(long)]
+        include_stack: bool,
+    },
+    /// Add or remove typed taxonomy tags (user, collection, state) on an asset.
+    Tag {
+        #[command(subcommand)]
+        command: TagCommand,
+    },
+    /// Manage custom field schemas and typed asset values.
+    Field {
+        #[command(subcommand)]
+        command: FieldCommand,
+    },
+    /// Author chronological agent or creator notes on an asset.
+    Note {
+        #[command(subcommand)]
+        command: NoteCommand,
+    },
+    /// Create and manage thumbnail stacks.
+    Stack {
+        #[command(subcommand)]
+        command: StackCommand,
+    },
     /// Database maintenance, verification, shadow backups, and disaster recovery.
     Db {
         #[command(subcommand)]
@@ -41,60 +239,191 @@ enum Command {
 #[derive(Subcommand)]
 enum ConfigCommand {
     /// Initialize or read settings and report the effective application paths.
-    Paths {
-        /// Write a JSON object to standard output.
+    Paths,
+}
+
+#[derive(Subcommand)]
+enum RootsCommand {
+    /// List registered Library Roots.
+    List,
+    /// Register an OS directory as a Library Root.
+    Add {
+        path: PathBuf,
         #[arg(long)]
-        json: bool,
+        label: Option<String>,
     },
+    /// Unregister a Library Root (never deletes OS files).
+    Remove { path: PathBuf },
+}
+
+#[derive(Subcommand)]
+enum TagCommand {
+    /// Attach one or more typed tags to an asset.
+    Add {
+        target: String,
+        #[arg(long = "type")]
+        namespace: String,
+        #[arg(required = true)]
+        values: Vec<String>,
+    },
+    /// Remove one or more typed tags from an asset.
+    Rm {
+        target: String,
+        #[arg(long = "type")]
+        namespace: String,
+        #[arg(required = true)]
+        values: Vec<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum FieldCommand {
+    /// Define or update a custom field schema in config.json and SQLite.
+    Define {
+        key: String,
+        #[arg(long)]
+        label: String,
+        #[arg(long = "type")]
+        field_type: String,
+        #[arg(long = "option")]
+        options: Vec<String>,
+        #[arg(long, default_value_t = 0)]
+        sort_order: i32,
+    },
+    /// List all defined custom field schemas.
+    List,
+    /// Set a validated typed custom field value on an asset.
+    Set {
+        target: String,
+        key: String,
+        value: String,
+    },
+    /// Remove a custom field value from an asset.
+    Rm { target: String, key: String },
+}
+
+#[derive(Subcommand)]
+enum NoteCommand {
+    /// Append a timestamped note to an asset.
+    Add {
+        target: String,
+        #[arg(long)]
+        author: String,
+        message: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum StackCommand {
+    /// Create a stack from one or more assets.
+    Create {
+        #[arg(required = true)]
+        assets: Vec<String>,
+        #[arg(long)]
+        title: Option<String>,
+        #[arg(long)]
+        slug: Option<String>,
+        #[arg(long)]
+        cover: Option<String>,
+    },
+    /// Add one or more assets to an existing stack.
+    Add {
+        stack_id: String,
+        #[arg(required = true)]
+        assets: Vec<String>,
+    },
+    /// Remove an asset from a stack (promoting merged metadata into `<stem>.tl.json`).
+    Remove { stack_id: String, asset: String },
+    /// Designate a stack member as the stack cover.
+    SetCover { stack_id: String, asset: String },
 }
 
 #[derive(Subcommand)]
 enum DbCommand {
     /// Create a validated rolling shadow backup via SQLite's Online Backup API.
-    ShadowBackup {
-        /// Write compact single-line JSON to standard output.
-        #[arg(long)]
-        json: bool,
-    },
+    ShadowBackup,
     /// Verify SQLite integrity, foreign keys, schema tables, and FTS5 index.
-    Verify {
-        /// Write compact single-line JSON to standard output.
-        #[arg(long)]
-        json: bool,
-    },
+    Verify,
     /// Reconstruct thumblib.sqlite from config.json and on-disk *.tl.json / *.tlstack.json sidecars.
-    RebuildFromSidecars {
-        /// Write compact single-line JSON to standard output.
-        #[arg(long)]
-        json: bool,
-    },
+    RebuildFromSidecars,
     /// Restore thumblib.sqlite from a validated rolling shadow slot (default: 1).
     Restore {
-        /// Shadow slot number (1..=keep).
         #[arg(long, default_value_t = 1)]
         slot: u8,
-        /// Write compact single-line JSON to standard output.
-        #[arg(long)]
-        json: bool,
     },
 }
 
 fn main() -> ExitCode {
     let args = Args::parse();
+    let json = args.json;
+    let fields = args.fields.as_deref();
+
     match args.command {
         None
         | Some(Command::Config {
-            command: ConfigCommand::Paths { .. },
+            command: ConfigCommand::Paths,
+        }) => run_config_paths(args.config_dir, json),
+        Some(Command::Roots { command }) => run_roots(args.config_dir, command, json, fields),
+        Some(Command::Import {
+            folder,
+            parse_xmp,
+            dry_run,
+        }) => run_import(args.config_dir, folder, parse_xmp, dry_run, json, fields),
+        Some(Command::Sync {
+            prefer_disk,
+            prefer_db,
+            report,
         }) => {
-            let json = matches!(
-                args.command,
-                Some(Command::Config {
-                    command: ConfigCommand::Paths { json: true }
-                })
-            );
-            run_config_paths(args.config_dir, json)
+            let mode = if prefer_disk {
+                SyncMode::PreferDisk
+            } else if prefer_db {
+                SyncMode::PreferDb
+            } else if report {
+                SyncMode::Report
+            } else {
+                SyncMode::Auto
+            };
+            run_sync(args.config_dir, mode, json, fields)
         }
-        Some(Command::Db { command }) => run_db(args.config_dir, command),
+        Some(Command::Query {
+            folder,
+            collections,
+            states,
+            tags,
+            field_filters,
+            text,
+            stacks_only,
+            limit,
+        }) => run_query(
+            args.config_dir,
+            folder,
+            collections,
+            states,
+            tags,
+            field_filters,
+            text,
+            stacks_only,
+            limit,
+            json,
+            fields,
+        ),
+        Some(Command::Info {
+            target,
+            include_notes,
+            include_stack,
+        }) => run_info(
+            args.config_dir,
+            &target,
+            include_notes,
+            include_stack,
+            json,
+            fields,
+        ),
+        Some(Command::Tag { command }) => run_tag(args.config_dir, command, json, fields),
+        Some(Command::Field { command }) => run_field(args.config_dir, command, json, fields),
+        Some(Command::Note { command }) => run_note(args.config_dir, command, json, fields),
+        Some(Command::Stack { command }) => run_stack(args.config_dir, command, json, fields),
+        Some(Command::Db { command }) => run_db(args.config_dir, command, json, fields),
     }
 }
 
@@ -136,18 +465,716 @@ fn run_config_paths(config_dir: Option<PathBuf>, json: bool) -> ExitCode {
     }
 }
 
-fn run_db(config_dir: Option<PathBuf>, command: DbCommand) -> ExitCode {
+fn run_roots(
+    config_dir: Option<PathBuf>,
+    command: RootsCommand,
+    json: bool,
+    fields: Option<&str>,
+) -> ExitCode {
+    let projected = match parse_and_validate_fields(fields, ROOT_ALLOWED_FIELDS) {
+        Ok(f) => f,
+        Err(err) => return report_error(json, err.code, &err.message),
+    };
+    let (paths, _) = match config_paths(config_dir) {
+        Ok(pair) => pair,
+        Err(error) => return report_error(json, error.code(), &error),
+    };
+    let db = match LibraryDb::open(&paths) {
+        Ok(db) => db,
+        Err(error) => return report_error(json, error.code(), &error),
+    };
     match command {
-        DbCommand::ShadowBackup { json } => {
-            let (paths, config) = match config_paths(config_dir) {
+        RootsCommand::List => {
+            let roots = match db.list_roots() {
+                Ok(r) => r,
+                Err(error) => return report_error(json, error.code(), &error),
+            };
+            emit_output(json, projected.as_deref(), &roots, || {
+                if roots.is_empty() {
+                    "No registered Library Roots.".to_owned()
+                } else {
+                    roots
+                        .iter()
+                        .map(|r| format!("{}  {}  {}", r.id, r.label, r.abs_path.display()))
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                }
+            })
+        }
+        RootsCommand::Add { path, label } => {
+            let abs = match std::fs::canonicalize(&path) {
+                Ok(p) => p,
+                Err(_) if path.is_absolute() => path,
+                Err(err) => {
+                    return report_error(
+                        json,
+                        "invalid_root_path",
+                        &format!("cannot resolve root path {}: {err}", path.display()),
+                    );
+                }
+            };
+            let record = match db.add_root(Some(&paths), &abs, label.as_deref()) {
+                Ok(r) => r,
+                Err(error) => return report_error(json, error.code(), &error),
+            };
+            emit_output(json, projected.as_deref(), &record, || {
+                format!(
+                    "Added root {} ({}) at {}",
+                    record.id,
+                    record.label,
+                    record.abs_path.display()
+                )
+            })
+        }
+        RootsCommand::Remove { path } => {
+            let abs = std::fs::canonicalize(&path).unwrap_or(path);
+            let removed = match db.remove_root(Some(&paths), &abs) {
+                Ok(r) => r,
+                Err(error) => return report_error(json, error.code(), &error),
+            };
+            let payload = serde_json::json!({
+                "abs_path": abs,
+                "removed": removed
+            });
+            emit_output(json, None, &payload, || {
+                if removed {
+                    format!("Removed root {}", abs.display())
+                } else {
+                    format!("Root not registered: {}", abs.display())
+                }
+            })
+        }
+    }
+}
+
+fn run_import(
+    config_dir: Option<PathBuf>,
+    folder: PathBuf,
+    parse_xmp: bool,
+    dry_run: bool,
+    json: bool,
+    fields: Option<&str>,
+) -> ExitCode {
+    let projected = match parse_and_validate_fields(fields, IMPORT_ALLOWED_FIELDS) {
+        Ok(f) => f,
+        Err(err) => return report_error(json, err.code, &err.message),
+    };
+    let (paths, _) = match config_paths(config_dir) {
+        Ok(pair) => pair,
+        Err(error) => return report_error(json, error.code(), &error),
+    };
+    let mut db = match LibraryDb::open(&paths) {
+        Ok(db) => db,
+        Err(error) => return report_error(json, error.code(), &error),
+    };
+    let report = match import_folder(
+        &mut db,
+        &paths,
+        &folder,
+        ImportOptions { parse_xmp, dry_run },
+    ) {
+        Ok(r) => r,
+        Err(error) => return report_error(json, error.code(), &error),
+    };
+    emit_output(json, projected.as_deref(), &report, || {
+        format!(
+            "Imported {} (dry_run={}, folders={}, created={}, existing={}, renditions={}, warnings={})",
+            report.imported_folder.display(),
+            report.dry_run,
+            report.folders_scanned,
+            report.assets_created,
+            report.existing_sidecars_ingested,
+            report.renditions_indexed,
+            report.warnings.len()
+        )
+    })
+}
+
+fn run_sync(
+    config_dir: Option<PathBuf>,
+    mode: SyncMode,
+    json: bool,
+    fields: Option<&str>,
+) -> ExitCode {
+    let projected = match parse_and_validate_fields(fields, SYNC_ALLOWED_FIELDS) {
+        Ok(f) => f,
+        Err(err) => return report_error(json, err.code, &err.message),
+    };
+    let (paths, _) = match config_paths(config_dir) {
+        Ok(pair) => pair,
+        Err(error) => return report_error(json, error.code(), &error),
+    };
+    let mut db = match LibraryDb::open(&paths) {
+        Ok(db) => db,
+        Err(error) => return report_error(json, error.code(), &error),
+    };
+    let report = match sync_library(&mut db, &paths, mode) {
+        Ok(r) => r,
+        Err(error) => return report_error(json, error.code(), &error),
+    };
+    emit_output(json, projected.as_deref(), &report, || {
+        format!(
+            "Sync complete (checked={}, applied_disk={}, applied_db={}, pending={}, conflicts={}, warnings={})",
+            report.sidecars_checked,
+            report.applied_from_disk,
+            report.applied_from_db,
+            report.pending_confirmation,
+            report.conflicts.len(),
+            report.warnings.len()
+        )
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_query(
+    config_dir: Option<PathBuf>,
+    folder: Option<String>,
+    collections: Vec<String>,
+    states: Vec<String>,
+    tags: Vec<String>,
+    field_filters: Vec<String>,
+    text: Option<String>,
+    stacks_only: bool,
+    limit: usize,
+    json: bool,
+    fields: Option<&str>,
+) -> ExitCode {
+    let projected = match parse_and_validate_fields(fields, QUERY_ALLOWED_FIELDS) {
+        Ok(f) => f,
+        Err(err) => return report_error(json, err.code, &err.message),
+    };
+    let mut parsed_fields = Vec::with_capacity(field_filters.len());
+    for raw in field_filters {
+        let Some((key, val)) = raw.split_once('=') else {
+            return report_error(
+                json,
+                "invalid_field_filter",
+                &format!("--field expects key=value, got {raw:?}"),
+            );
+        };
+        parsed_fields.push(FieldPredicate {
+            key: key.trim().to_owned(),
+            value: val.trim().to_owned(),
+        });
+    }
+    let (paths, _) = match config_paths(config_dir) {
+        Ok(pair) => pair,
+        Err(error) => return report_error(json, error.code(), &error),
+    };
+    let db = match LibraryDb::open(&paths) {
+        Ok(db) => db,
+        Err(error) => return report_error(json, error.code(), &error),
+    };
+    let hits = match db.query_assets(&AssetQuery {
+        folder,
+        include_subfolders: true,
+        collections,
+        states,
+        tags,
+        fields: parsed_fields,
+        text,
+        stacks_only,
+        limit,
+        offset: 0,
+    }) {
+        Ok(h) => h,
+        Err(error) => return report_error(json, error.code(), &error),
+    };
+    emit_output(json, projected.as_deref(), &hits, || {
+        if hits.is_empty() {
+            "No matching assets.".to_owned()
+        } else {
+            hits.iter()
+                .map(|h| {
+                    format!(
+                        "{}  [{}]  {}",
+                        h.asset_id,
+                        h.state.as_deref().unwrap_or("-"),
+                        h.primary_path.display()
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        }
+    })
+}
+
+fn run_info(
+    config_dir: Option<PathBuf>,
+    target: &str,
+    include_notes: bool,
+    include_stack: bool,
+    json: bool,
+    fields: Option<&str>,
+) -> ExitCode {
+    let projected = match parse_and_validate_fields(fields, INFO_ALLOWED_FIELDS) {
+        Ok(f) => f,
+        Err(err) => return report_error(json, err.code, &err.message),
+    };
+    let (paths, _) = match config_paths(config_dir) {
+        Ok(pair) => pair,
+        Err(error) => return report_error(json, error.code(), &error),
+    };
+    let db = match LibraryDb::open(&paths) {
+        Ok(db) => db,
+        Err(error) => return report_error(json, error.code(), &error),
+    };
+    let asset_id = match db.resolve_asset_id(target) {
+        Ok(id) => id,
+        Err(error) => return report_error(json, error.code(), &error),
+    };
+    let detail = match db.get_asset_detail(asset_id, include_notes, include_stack) {
+        Ok(d) => d,
+        Err(error) => return report_error(json, error.code(), &error),
+    };
+    emit_output(json, projected.as_deref(), &detail, || {
+        format!(
+            "Asset {} ({}) at {} [state={}]",
+            detail.asset_id,
+            detail.stem,
+            detail.primary_path.display(),
+            detail.state.as_deref().unwrap_or("-")
+        )
+    })
+}
+
+fn run_tag(
+    config_dir: Option<PathBuf>,
+    command: TagCommand,
+    json: bool,
+    fields: Option<&str>,
+) -> ExitCode {
+    let projected = match parse_and_validate_fields(fields, MUTATION_ALLOWED_FIELDS) {
+        Ok(f) => f,
+        Err(err) => return report_error(json, err.code, &err.message),
+    };
+    let (is_add, target, ns_raw, values) = match command {
+        TagCommand::Add {
+            target,
+            namespace,
+            values,
+        } => (true, target, namespace, values),
+        TagCommand::Rm {
+            target,
+            namespace,
+            values,
+        } => (false, target, namespace, values),
+    };
+    let ns: TagNamespace = match ns_raw.parse() {
+        Ok(ns) => ns,
+        Err(err) => return report_error(json, "invalid_tag_namespace", &err),
+    };
+    let (paths, _) = match config_paths(config_dir) {
+        Ok(pair) => pair,
+        Err(error) => return report_error(json, error.code(), &error),
+    };
+    let mut db = match LibraryDb::open(&paths) {
+        Ok(db) => db,
+        Err(error) => return report_error(json, error.code(), &error),
+    };
+    let asset_id = match db.resolve_asset_id(&target) {
+        Ok(id) => id,
+        Err(error) => return report_error(json, error.code(), &error),
+    };
+    for value in &values {
+        let res = if is_add {
+            db.add_asset_tag(asset_id, ns, value).map(|_| ())
+        } else {
+            db.remove_asset_tag(asset_id, ns, value).map(|_| ())
+        };
+        if let Err(error) = res {
+            return report_error(json, error.code(), &error);
+        }
+    }
+    let updated_at = match write_through_asset(&mut db, asset_id) {
+        Ok(ts) => ts,
+        Err(error) => return report_error(json, error.code(), &error),
+    };
+    let tags = match db.get_asset_tags(asset_id) {
+        Ok(t) => t,
+        Err(error) => return report_error(json, error.code(), &error),
+    };
+    let payload = serde_json::json!({
+        "asset_id": asset_id,
+        "namespace": ns,
+        "tags": tags,
+        "updated_at": updated_at.to_rfc3339(),
+    });
+    emit_output(json, projected.as_deref(), &payload, || {
+        format!("Updated {ns} tags on asset {asset_id}")
+    })
+}
+
+fn run_field(
+    config_dir: Option<PathBuf>,
+    command: FieldCommand,
+    json: bool,
+    fields: Option<&str>,
+) -> ExitCode {
+    match command {
+        FieldCommand::Define {
+            key,
+            label,
+            field_type,
+            options,
+            sort_order,
+        } => {
+            let projected = match parse_and_validate_fields(fields, FIELD_DEF_ALLOWED_FIELDS) {
+                Ok(f) => f,
+                Err(err) => return report_error(json, err.code, &err.message),
+            };
+            let parsed_type: CustomFieldType = match field_type.parse() {
+                Ok(t) => t,
+                Err(err) => return report_error(json, "invalid_custom_field_type", &err),
+            };
+            let (paths, _) = match config_paths(config_dir) {
                 Ok(pair) => pair,
                 Err(error) => return report_error(json, error.code(), &error),
             };
+            let db = match LibraryDb::open(&paths) {
+                Ok(db) => db,
+                Err(error) => return report_error(json, error.code(), &error),
+            };
+            let def = CustomFieldDef {
+                key,
+                label,
+                field_type: parsed_type,
+                options,
+                sort_order,
+            };
+            if let Err(error) = db.define_custom_field(&paths, &def) {
+                return report_error(json, error.code(), &error);
+            }
+            emit_output(json, projected.as_deref(), &def, || {
+                format!("Defined custom field {} ({})", def.key, def.field_type)
+            })
+        }
+        FieldCommand::List => {
+            let projected = match parse_and_validate_fields(fields, FIELD_DEF_ALLOWED_FIELDS) {
+                Ok(f) => f,
+                Err(err) => return report_error(json, err.code, &err.message),
+            };
+            let (paths, _) = match config_paths(config_dir) {
+                Ok(pair) => pair,
+                Err(error) => return report_error(json, error.code(), &error),
+            };
+            let db = match LibraryDb::open(&paths) {
+                Ok(db) => db,
+                Err(error) => return report_error(json, error.code(), &error),
+            };
+            let defs = match db.list_custom_field_defs() {
+                Ok(d) => d,
+                Err(error) => return report_error(json, error.code(), &error),
+            };
+            emit_output(json, projected.as_deref(), &defs, || {
+                if defs.is_empty() {
+                    "No custom fields defined.".to_owned()
+                } else {
+                    defs.iter()
+                        .map(|d| format!("{}  ({})  {}", d.key, d.field_type, d.label))
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                }
+            })
+        }
+        FieldCommand::Set { target, key, value } => {
+            let projected = match parse_and_validate_fields(fields, MUTATION_ALLOWED_FIELDS) {
+                Ok(f) => f,
+                Err(err) => return report_error(json, err.code, &err.message),
+            };
+            let (paths, _) = match config_paths(config_dir) {
+                Ok(pair) => pair,
+                Err(error) => return report_error(json, error.code(), &error),
+            };
+            let mut db = match LibraryDb::open(&paths) {
+                Ok(db) => db,
+                Err(error) => return report_error(json, error.code(), &error),
+            };
+            let asset_id = match db.resolve_asset_id(&target) {
+                Ok(id) => id,
+                Err(error) => return report_error(json, error.code(), &error),
+            };
+            let def = match db.get_custom_field_def(&key) {
+                Ok(Some(d)) => d,
+                Ok(None) => {
+                    return report_error(
+                        json,
+                        "unknown_custom_field",
+                        &format!(
+                            "custom field {key:?} is not defined; define it with `tl field define`"
+                        ),
+                    );
+                }
+                Err(error) => return report_error(json, error.code(), &error),
+            };
+            let typed_val = match def.parse_str_value(&value) {
+                Ok(v) => v,
+                Err(err) => return report_error(json, "invalid_custom_field_value", &err),
+            };
+            if let Err(error) = db.set_custom_field_value(
+                EntityKind::Asset,
+                &asset_id.to_string(),
+                &key,
+                &typed_val,
+            ) {
+                return report_error(json, error.code(), &error);
+            }
+            let updated_at = match write_through_asset(&mut db, asset_id) {
+                Ok(ts) => ts,
+                Err(error) => return report_error(json, error.code(), &error),
+            };
+            let payload = serde_json::json!({
+                "asset_id": asset_id,
+                "key": key,
+                "value": typed_val,
+                "updated_at": updated_at.to_rfc3339(),
+            });
+            emit_output(json, projected.as_deref(), &payload, || {
+                format!("Set {key} on asset {asset_id}")
+            })
+        }
+        FieldCommand::Rm { target, key } => {
+            let projected = match parse_and_validate_fields(fields, MUTATION_ALLOWED_FIELDS) {
+                Ok(f) => f,
+                Err(err) => return report_error(json, err.code, &err.message),
+            };
+            let (paths, _) = match config_paths(config_dir) {
+                Ok(pair) => pair,
+                Err(error) => return report_error(json, error.code(), &error),
+            };
+            let mut db = match LibraryDb::open(&paths) {
+                Ok(db) => db,
+                Err(error) => return report_error(json, error.code(), &error),
+            };
+            let asset_id = match db.resolve_asset_id(&target) {
+                Ok(id) => id,
+                Err(error) => return report_error(json, error.code(), &error),
+            };
+            let removed = match db.remove_custom_field_value(
+                EntityKind::Asset,
+                &asset_id.to_string(),
+                &key,
+            ) {
+                Ok(r) => r,
+                Err(error) => return report_error(json, error.code(), &error),
+            };
+            let updated_at = match write_through_asset(&mut db, asset_id) {
+                Ok(ts) => ts,
+                Err(error) => return report_error(json, error.code(), &error),
+            };
+            let payload = serde_json::json!({
+                "asset_id": asset_id,
+                "key": key,
+                "removed": removed,
+                "updated_at": updated_at.to_rfc3339(),
+            });
+            emit_output(json, projected.as_deref(), &payload, || {
+                format!("Removed custom field {key} from asset {asset_id}")
+            })
+        }
+    }
+}
+
+fn run_note(
+    config_dir: Option<PathBuf>,
+    command: NoteCommand,
+    json: bool,
+    fields: Option<&str>,
+) -> ExitCode {
+    let projected = match parse_and_validate_fields(fields, MUTATION_ALLOWED_FIELDS) {
+        Ok(f) => f,
+        Err(err) => return report_error(json, err.code, &err.message),
+    };
+    let NoteCommand::Add {
+        target,
+        author,
+        message,
+    } = command;
+    let (paths, _) = match config_paths(config_dir) {
+        Ok(pair) => pair,
+        Err(error) => return report_error(json, error.code(), &error),
+    };
+    let mut db = match LibraryDb::open(&paths) {
+        Ok(db) => db,
+        Err(error) => return report_error(json, error.code(), &error),
+    };
+    let asset_id = match db.resolve_asset_id(&target) {
+        Ok(id) => id,
+        Err(error) => return report_error(json, error.code(), &error),
+    };
+    let note = AgentNote::new(author, message);
+    if let Err(error) = db.add_agent_note(EntityKind::Asset, &asset_id.to_string(), &note) {
+        return report_error(json, error.code(), &error);
+    }
+    let updated_at = match write_through_asset(&mut db, asset_id) {
+        Ok(ts) => ts,
+        Err(error) => return report_error(json, error.code(), &error),
+    };
+    let payload = serde_json::json!({
+        "asset_id": asset_id,
+        "note": note,
+        "updated_at": updated_at.to_rfc3339(),
+    });
+    emit_output(json, projected.as_deref(), &payload, || {
+        format!("Added note {} to asset {asset_id}", note.id)
+    })
+}
+
+fn run_stack(
+    config_dir: Option<PathBuf>,
+    command: StackCommand,
+    json: bool,
+    fields: Option<&str>,
+) -> ExitCode {
+    let (paths, _) = match config_paths(config_dir) {
+        Ok(pair) => pair,
+        Err(error) => return report_error(json, error.code(), &error),
+    };
+    let mut db = match LibraryDb::open(&paths) {
+        Ok(db) => db,
+        Err(error) => return report_error(json, error.code(), &error),
+    };
+    match command {
+        StackCommand::Create {
+            assets,
+            title,
+            slug,
+            cover,
+        } => {
+            let projected = match parse_and_validate_fields(fields, STACK_ALLOWED_FIELDS) {
+                Ok(f) => f,
+                Err(err) => return report_error(json, err.code, &err.message),
+            };
+            let asset_ids = match resolve_asset_list(&db, &assets) {
+                Ok(ids) => ids,
+                Err(error) => return report_error(json, error.code(), &error),
+            };
+            let cover_id = match cover {
+                Some(c) => match db.resolve_asset_id(&c) {
+                    Ok(id) => Some(id),
+                    Err(error) => return report_error(json, error.code(), &error),
+                },
+                None => None,
+            };
+            let stack = match create_stack(
+                &mut db,
+                &asset_ids,
+                title.as_deref(),
+                slug.as_deref(),
+                cover_id,
+            ) {
+                Ok(s) => s,
+                Err(error) => return report_error(json, error.code(), &error),
+            };
+            emit_output(json, projected.as_deref(), &stack, || {
+                format!(
+                    "Created stack {} ({}, {} members)",
+                    stack.stack_id,
+                    stack.title,
+                    stack.members.len()
+                )
+            })
+        }
+        StackCommand::Add { stack_id, assets } => {
+            let projected = match parse_and_validate_fields(fields, STACK_ALLOWED_FIELDS) {
+                Ok(f) => f,
+                Err(err) => return report_error(json, err.code, &err.message),
+            };
+            let sid: StackId = match stack_id.parse() {
+                Ok(id) => id,
+                Err(err) => return report_error(json, "invalid_stack_id", &err),
+            };
+            let asset_ids = match resolve_asset_list(&db, &assets) {
+                Ok(ids) => ids,
+                Err(error) => return report_error(json, error.code(), &error),
+            };
+            let stack = match add_to_stack(&mut db, sid, &asset_ids) {
+                Ok(s) => s,
+                Err(error) => return report_error(json, error.code(), &error),
+            };
+            emit_output(json, projected.as_deref(), &stack, || {
+                format!(
+                    "Updated stack {} ({} members)",
+                    stack.stack_id,
+                    stack.members.len()
+                )
+            })
+        }
+        StackCommand::Remove { stack_id, asset } => {
+            let projected = match parse_and_validate_fields(fields, MUTATION_ALLOWED_FIELDS) {
+                Ok(f) => f,
+                Err(err) => return report_error(json, err.code, &err.message),
+            };
+            let sid: StackId = match stack_id.parse() {
+                Ok(id) => id,
+                Err(err) => return report_error(json, "invalid_stack_id", &err),
+            };
+            let asset_id = match db.resolve_asset_id(&asset) {
+                Ok(id) => id,
+                Err(error) => return report_error(json, error.code(), &error),
+            };
+            let remaining = match remove_from_stack(&mut db, sid, asset_id) {
+                Ok(r) => r,
+                Err(error) => return report_error(json, error.code(), &error),
+            };
+            let payload = serde_json::json!({
+                "asset_id": asset_id,
+                "dissolved": remaining.is_none(),
+                "stack": remaining,
+            });
+            emit_output(json, projected.as_deref(), &payload, || {
+                if remaining.is_none() {
+                    format!("Removed {asset_id} and dissolved stack {sid}")
+                } else {
+                    format!("Removed {asset_id} from stack {sid}")
+                }
+            })
+        }
+        StackCommand::SetCover { stack_id, asset } => {
+            let projected = match parse_and_validate_fields(fields, STACK_ALLOWED_FIELDS) {
+                Ok(f) => f,
+                Err(err) => return report_error(json, err.code, &err.message),
+            };
+            let sid: StackId = match stack_id.parse() {
+                Ok(id) => id,
+                Err(err) => return report_error(json, "invalid_stack_id", &err),
+            };
+            let asset_id = match db.resolve_asset_id(&asset) {
+                Ok(id) => id,
+                Err(error) => return report_error(json, error.code(), &error),
+            };
+            let stack = match set_stack_cover(&mut db, sid, asset_id) {
+                Ok(s) => s,
+                Err(error) => return report_error(json, error.code(), &error),
+            };
+            emit_output(json, projected.as_deref(), &stack, || {
+                format!("Set cover of stack {} to {}", stack.stack_id, asset_id)
+            })
+        }
+    }
+}
+
+fn run_db(
+    config_dir: Option<PathBuf>,
+    command: DbCommand,
+    json: bool,
+    fields: Option<&str>,
+) -> ExitCode {
+    let projected = match parse_and_validate_fields(fields, DB_ALLOWED_FIELDS) {
+        Ok(f) => f,
+        Err(err) => return report_error(json, err.code, &err.message),
+    };
+    let (paths, config) = match config_paths(config_dir) {
+        Ok(pair) => pair,
+        Err(error) => return report_error(json, error.code(), &error),
+    };
+    match command {
+        DbCommand::ShadowBackup => {
             let report = match shadow_backup(&paths, config.shadow_backups.keep) {
                 Ok(report) => report,
                 Err(error) => return report_error(json, error.code(), &error),
             };
-            emit_output(json, &report, || {
+            emit_output(json, projected.as_deref(), &report, || {
                 format!(
                     "Shadow backup created at {} ({} bytes, quick_check={}, kept={})",
                     report.backup_path.display(),
@@ -157,16 +1184,12 @@ fn run_db(config_dir: Option<PathBuf>, command: DbCommand) -> ExitCode {
                 )
             })
         }
-        DbCommand::Verify { json } => {
-            let (paths, _) = match config_paths(config_dir) {
-                Ok(pair) => pair,
-                Err(error) => return report_error(json, error.code(), &error),
-            };
+        DbCommand::Verify => {
             let report = match verify_database(&paths.database) {
                 Ok(report) => report,
                 Err(error) => return report_error(json, error.code(), &error),
             };
-            emit_output(json, &report, || {
+            emit_output(json, projected.as_deref(), &report, || {
                 format!(
                     "Database verified: {} (quick_check={}, fk_violations={}, journal_mode={})",
                     report.database.display(),
@@ -176,16 +1199,12 @@ fn run_db(config_dir: Option<PathBuf>, command: DbCommand) -> ExitCode {
                 )
             })
         }
-        DbCommand::RebuildFromSidecars { json } => {
-            let (paths, _) = match config_paths(config_dir) {
-                Ok(pair) => pair,
-                Err(error) => return report_error(json, error.code(), &error),
-            };
+        DbCommand::RebuildFromSidecars => {
             let report = match rebuild_from_sidecars(&paths) {
                 Ok(report) => report,
                 Err(error) => return report_error(json, error.code(), &error),
             };
-            emit_output(json, &report, || {
+            emit_output(json, projected.as_deref(), &report, || {
                 format!(
                     "Rebuilt {} from {} roots ({} asset sidecars, {} stack sidecars, {} assets, {} warnings)",
                     report.database.display(),
@@ -197,16 +1216,12 @@ fn run_db(config_dir: Option<PathBuf>, command: DbCommand) -> ExitCode {
                 )
             })
         }
-        DbCommand::Restore { slot, json } => {
-            let (paths, _) = match config_paths(config_dir) {
-                Ok(pair) => pair,
-                Err(error) => return report_error(json, error.code(), &error),
-            };
+        DbCommand::Restore { slot } => {
             let report = match restore_from_shadow(&paths, slot) {
                 Ok(report) => report,
                 Err(error) => return report_error(json, error.code(), &error),
             };
-            emit_output(json, &report, || {
+            emit_output(json, projected.as_deref(), &report, || {
                 format!(
                     "Restored {} from {}",
                     report.database.display(),
@@ -217,17 +1232,39 @@ fn run_db(config_dir: Option<PathBuf>, command: DbCommand) -> ExitCode {
     }
 }
 
-fn emit_output<T: serde::Serialize>(
+fn resolve_asset_list(
+    db: &LibraryDb,
+    targets: &[String],
+) -> Result<Vec<AssetId>, tl_core::storage::StorageError> {
+    let mut ids = Vec::with_capacity(targets.len());
+    for target in targets {
+        ids.push(db.resolve_asset_id(target)?);
+    }
+    Ok(ids)
+}
+
+fn emit_output<T: Serialize>(
     json: bool,
+    fields: Option<&[String]>,
     value: &T,
     human: impl FnOnce() -> String,
 ) -> ExitCode {
     let mut stdout = io::stdout().lock();
-    let written = if json {
-        match serde_json::to_string(value) {
-            Ok(encoded) => writeln!(stdout, "{encoded}"),
+    let written = if json || fields.is_some() {
+        let encoded = match serde_json::to_value(value) {
+            Ok(v) => {
+                let projected = match fields {
+                    Some(f) => project_value(v, f),
+                    None => v,
+                };
+                match serde_json::to_string(&projected) {
+                    Ok(s) => s,
+                    Err(error) => return report_error(json, "json_encoding", &error),
+                }
+            }
             Err(error) => return report_error(json, "json_encoding", &error),
-        }
+        };
+        writeln!(stdout, "{encoded}")
     } else {
         writeln!(stdout, "{}", human())
     };
