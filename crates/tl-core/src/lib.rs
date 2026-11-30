@@ -15,3 +15,4 @@ pub mod sidecar;
 pub mod stacks;
 pub mod storage;
 pub mod sync;
+pub mod watcher;

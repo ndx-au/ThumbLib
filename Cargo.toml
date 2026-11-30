@@ -31,6 +31,7 @@ craft-video = { git = "https://github.com/storytold/craft-libs", rev = "f9371995
 craft-webp = { git = "https://github.com/storytold/craft-libs", rev = "f9371995bc583827e4c7c48a3c83f605d0db7fc8" }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "tga", "tiff", "webp"] }
+notify = "8"
 trash = "5"
 eframe = { version = "0.37", default-features = false, features = ["default_fonts", "wayland", "wgpu", "x11"] }
 egui = { version = "0.37", default-features = false }

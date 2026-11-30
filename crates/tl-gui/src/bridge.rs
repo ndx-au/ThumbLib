@@ -3,19 +3,27 @@
 use std::path::{Path, PathBuf};
 
 use thiserror::Error;
-use tl_core::config::{AppConfig, AppPaths, ConfigError, SortOrder, UiPreferences};
+use tl_core::config::{
+    AppConfig, AppPaths, ConfigError, SortOrder, SyncConflictPolicy, UiPreferences,
+};
 use tl_core::domain::{AgentNote, AssetId, CustomFieldDef, NoteId, TagNamespace};
 use tl_core::import::{ImportError, ImportOptions, ImportReport, import_folder};
 use tl_core::ops::{
     ConvertRequest, CropRequest, OpResult, OpsError, ResizeRequest, SystemTrash, TrashPort,
     op_convert, op_crop, op_resize,
 };
+use tl_core::preview::DiskPreviewCache;
 use tl_core::stacks::{create_stack, remove_from_stack, set_stack_cover, write_through_asset};
 use tl_core::storage::{
-    AssetQuery, AssetQueryHit, EntityKind, FolderCountSummary, LibraryDb, RootRecord,
-    ShadowBackupReport, StackDetail, StorageError, TaxonomyCount, shadow_backup,
+    AssetQuery, AssetQueryHit, EntityKind, FolderCountSummary, LibraryDb, RebuildReport,
+    RootRecord, ShadowBackupReport, StackDetail, StorageError, TaxonomyCount,
+    rebuild_from_sidecars, shadow_backup,
 };
 use tl_core::sync::SyncError;
+use tl_core::watcher::{
+    DirtyShadowScheduler, PendingSidecarConflict, WatchBatch, WatchReconcileReport, WatcherError,
+    WriteSuppressor, apply_sidecar_conflict, reconcile_watch_batch,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EngineMode {
@@ -66,6 +74,8 @@ pub enum BridgeError {
     Sync(#[from] SyncError),
     #[error("image operation error: {0}")]
     Ops(#[from] OpsError),
+    #[error("watcher error: {0}")]
+    Watcher(#[from] WatcherError),
     #[error("trash error: {0}")]
     Trash(String),
     #[error("validation error: {0}")]
@@ -141,6 +151,57 @@ impl EngineBridge {
         let res = op_convert(&mut self.db, asset_id, req, self.trash_port.as_ref())?;
         self.dirty = true;
         Ok(res)
+    }
+
+    pub fn set_conflict_policy(&mut self, policy: SyncConflictPolicy) -> Result<(), BridgeError> {
+        let mut next = self.config.clone();
+        next.conflict_policy = policy;
+        self.save_config(next)
+    }
+
+    pub fn rebuild_database_from_sidecars(&mut self) -> Result<RebuildReport, BridgeError> {
+        let report = rebuild_from_sidecars(&self.paths)?;
+        self.db = LibraryDb::open(&self.paths)?;
+        self.dirty = true;
+        Ok(report)
+    }
+
+    pub fn reconcile_watch_batch(
+        &mut self,
+        batch: &WatchBatch,
+        suppressor: &mut WriteSuppressor,
+        disk_cache: Option<&DiskPreviewCache>,
+    ) -> Result<WatchReconcileReport, BridgeError> {
+        let report =
+            reconcile_watch_batch(&mut self.db, &self.paths, batch, suppressor, disk_cache)?;
+        if report.assets_updated > 0 || report.assets_imported > 0 || report.renditions_removed > 0
+        {
+            self.dirty = true;
+        }
+        Ok(report)
+    }
+
+    pub fn apply_sidecar_conflict(
+        &mut self,
+        pending: &PendingSidecarConflict,
+        suppressor: &mut WriteSuppressor,
+    ) -> Result<(), BridgeError> {
+        apply_sidecar_conflict(&mut self.db, &self.paths, pending, suppressor)?;
+        self.dirty = true;
+        Ok(())
+    }
+
+    pub fn tick_shadow_scheduler(
+        &mut self,
+        scheduler: &mut DirtyShadowScheduler,
+        now: std::time::Instant,
+    ) -> Result<Option<ShadowBackupReport>, BridgeError> {
+        let keep = self.config.shadow_backups.keep;
+        let report = scheduler.tick(self.dirty, now, &self.db, &self.paths, keep)?;
+        if report.is_some() {
+            self.dirty = false;
+        }
+        Ok(report)
     }
 
     pub fn paths(&self) -> &AppPaths {

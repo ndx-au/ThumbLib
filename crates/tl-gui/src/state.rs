@@ -2,17 +2,25 @@
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
+use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
 use craft_keymap::Platform;
 use craft_quit::{CloseAnswer, CloseGuard, CloseScope, GuardStep};
 use tl_core::config::{
-    CopyPathModifier, MAX_GALLERY_TILE_SIZE, MIN_GALLERY_TILE_SIZE, SortOrder, ThemePreference,
-    UiPreferences,
+    CopyPathModifier, MAX_GALLERY_TILE_SIZE, MIN_GALLERY_TILE_SIZE, SortOrder, SyncConflictPolicy,
+    ThemePreference, UiPreferences,
 };
 use tl_core::domain::{AssetId, CustomFieldDef, NoteId, RootId, TagNamespace};
+use tl_core::import::{ImportOptions, ImportReport, import_folder};
 use tl_core::ops::{ConvertRequest, CropRequest, ResizeRequest};
-use tl_core::storage::{AssetQuery, AssetQueryHit, RootRecord, TagMatchMode, TaxonomyCount};
+use tl_core::storage::{
+    AssetQuery, AssetQueryHit, LibraryDb, RootRecord, TagMatchMode, TaxonomyCount,
+};
+use tl_core::watcher::{
+    DEFAULT_DEBOUNCE, DirtyShadowScheduler, LibraryWatcher, PendingSidecarConflict,
+    WriteSuppressor, reject_sidecar_conflict,
+};
 
 use crate::bridge::{EngineBridge, ShadowFlushOutcome, StudioSnapshot, SyncStatus};
 use crate::clipboard::{ClipboardPort, SystemClipboard, format_copied_paths};
@@ -177,6 +185,14 @@ pub enum StudioCommand {
         asset_id: AssetId,
         request: ConvertRequest,
     },
+    // Live watcher, conflicts, DB rebuild, drag-drop/dialog import
+    SetConflictPolicy(SyncConflictPolicy),
+    OpenConflictModal,
+    CloseConflictModal,
+    ApplySidecarConflict(usize),
+    RejectSidecarConflict(usize),
+    RebuildDatabaseFromSidecars,
+    StartBackgroundImport(PathBuf),
     // Notifications & shutdown
     PushToast {
         message: String,
@@ -187,9 +203,23 @@ pub enum StudioCommand {
     RequestCleanQuit,
 }
 
+/// Non-blocking background folder import state driving the GUI progress bar.
+pub struct ImportJobState {
+    pub folder: PathBuf,
+    pub fraction: f32,
+    pub status_text: String,
+    pub rx: Receiver<ImportJobMessage>,
+}
+
+pub enum ImportJobMessage {
+    Progress { fraction: f32, text: String },
+    Finished(Result<ImportReport, String>),
+}
+
 /// Pure-data state for the ThumbLib desktop studio shell.
 pub struct StudioState {
     pub preferences: UiPreferences,
+    pub conflict_policy: SyncConflictPolicy,
     pub search_query: String,
     pub folder_filter_text: String,
     pub active_root_filter: Option<RootId>,
@@ -218,6 +248,13 @@ pub struct StudioState {
     pub programmatic_scroll_y: Option<f32>,
     pub lightbox: Option<LightboxState>,
     pub quick_op_modal: Option<crate::ops_ui::QuickOpModal>,
+    pub watcher: Option<LibraryWatcher>,
+    pub write_suppressor: WriteSuppressor,
+    pub shadow_scheduler: DirtyShadowScheduler,
+    pub pending_conflicts: Vec<PendingSidecarConflict>,
+    pub conflict_modal_open: bool,
+    pub import_job: Option<ImportJobState>,
+    pub watcher_events_processed: usize,
     pub inspector_snapshot: InspectorSnapshot,
     pub inspector_drafts: InspectorDrafts,
     pub preferences_open: bool,
@@ -243,8 +280,19 @@ impl StudioState {
         initial_folder: Option<String>,
     ) -> Self {
         let preferences = bridge.config().ui.clone();
+        let conflict_policy = bridge.config().conflict_policy;
+        let root_paths: Vec<PathBuf> = bridge
+            .db()
+            .list_roots()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|r| r.abs_path)
+            .collect();
+        let watcher = LibraryWatcher::start(&root_paths, DEFAULT_DEBOUNCE).ok();
+        let shadow_scheduler = DirtyShadowScheduler::from_config(bridge.config());
         let mut state = Self {
             preferences,
+            conflict_policy,
             search_query: String::new(),
             folder_filter_text: String::new(),
             active_root_filter: None,
@@ -273,6 +321,13 @@ impl StudioState {
             programmatic_scroll_y: None,
             lightbox: None,
             quick_op_modal: None,
+            watcher,
+            write_suppressor: WriteSuppressor::default(),
+            shadow_scheduler,
+            pending_conflicts: Vec::new(),
+            conflict_modal_open: false,
+            import_job: None,
+            watcher_events_processed: 0,
             inspector_snapshot: InspectorSnapshot::default(),
             inspector_drafts: InspectorDrafts::default(),
             preferences_open: false,
@@ -303,6 +358,115 @@ impl StudioState {
             state.set_error(format!("Failed to load library snapshot: {err}"));
         }
         state
+    }
+
+    /// Poll the live `notify` watcher, non-blocking background import worker, and
+    /// 30-minute dirty shadow backup scheduler. Returns the number of watcher batches applied.
+    pub fn poll_background_events(&mut self, bridge: &mut EngineBridge) -> usize {
+        let mut batches_applied = 0_usize;
+
+        // 1. Drain debounced live filesystem watcher batches.
+        let mut pending_batches = Vec::new();
+        if let Some(watcher) = &self.watcher {
+            while let Some(batch) = watcher.try_recv() {
+                pending_batches.push(batch);
+            }
+        }
+        let disk_cache = self.previews.disk_cache().cloned();
+        let mut needs_reload = false;
+        for batch in pending_batches {
+            match bridge.reconcile_watch_batch(
+                &batch,
+                &mut self.write_suppressor,
+                disk_cache.as_deref(),
+            ) {
+                Ok(report) => {
+                    self.watcher_events_processed = self
+                        .watcher_events_processed
+                        .saturating_add(report.processed_paths);
+                    for path in &report.invalidated_paths {
+                        self.previews.invalidate_path(path);
+                    }
+                    if report.assets_updated > 0
+                        || report.assets_imported > 0
+                        || report.renditions_removed > 0
+                    {
+                        needs_reload = true;
+                        batches_applied += 1;
+                    }
+                    for conflict in report.pending_conflicts {
+                        let duplicate = self.pending_conflicts.iter().any(|existing| {
+                            existing.conflict.sidecar_abs_path == conflict.conflict.sidecar_abs_path
+                                && existing.sidecar_blake3 == conflict.sidecar_blake3
+                        });
+                        if !duplicate {
+                            self.pending_conflicts.push(conflict);
+                        }
+                    }
+                }
+                Err(err) => {
+                    self.set_error(format!("Live watcher reconciliation error: {err}"));
+                }
+            }
+        }
+        if needs_reload {
+            self.sync_status = SyncStatus::Dirty;
+            let _ = self.reload_from_bridge(bridge);
+        }
+
+        // 2. Drain non-blocking background folder import progress.
+        let mut finished_result: Option<Result<ImportReport, String>> = None;
+        if let Some(job) = self.import_job.as_mut() {
+            while let Ok(msg) = job.rx.try_recv() {
+                match msg {
+                    ImportJobMessage::Progress { fraction, text } => {
+                        job.fraction = fraction.clamp(0.0, 1.0);
+                        job.status_text = text;
+                    }
+                    ImportJobMessage::Finished(res) => {
+                        finished_result = Some(res);
+                        break;
+                    }
+                }
+            }
+        }
+        if let Some(res) = finished_result {
+            let imported_folder = self.import_job.take().map(|j| j.folder);
+            match res {
+                Ok(report) => {
+                    if let (Some(folder), Some(watcher)) = (imported_folder, self.watcher.as_mut())
+                    {
+                        let _ = watcher.watch_root(&folder);
+                    }
+                    bridge.mark_dirty();
+                    self.sync_status = SyncStatus::Dirty;
+                    let _ = self.reload_from_bridge(bridge);
+                    self.push_toast(
+                        format!(
+                            "Imported {} asset(s) ({} rendition(s))",
+                            report.assets_created, report.renditions_indexed
+                        ),
+                        ToastLevel::Success,
+                    );
+                }
+                Err(err) => {
+                    self.set_error(format!("Background import failed: {err}"));
+                }
+            }
+        }
+
+        // 3. Tick the periodic dirty rolling shadow backup scheduler.
+        match bridge.tick_shadow_scheduler(&mut self.shadow_scheduler, Instant::now()) {
+            Ok(Some(_report)) => {
+                self.sync_status = SyncStatus::Synced;
+            }
+            Ok(None) => {}
+            Err(err) => {
+                self.set_error(format!("Scheduled shadow backup failed: {err}"));
+            }
+        }
+
+        batches_applied
     }
 
     /// Replace the clipboard backend (e.g. inject `MemoryClipboard` in headless tests).
@@ -619,6 +783,9 @@ impl StudioState {
             }
             StudioCommand::AddLibraryRoot(path) => match bridge.add_and_import_root(&path) {
                 Ok(report) => {
+                    if let Some(watcher) = self.watcher.as_mut() {
+                        let _ = watcher.watch_root(&path);
+                    }
                     self.push_toast(
                         format!(
                             "Added root {} ({} assets indexed)",
@@ -1193,6 +1360,137 @@ impl StudioState {
                     }
                     Err(err) => {
                         self.set_error(format!("Convert failed: {err}"));
+                    }
+                }
+            }
+            StudioCommand::SetConflictPolicy(policy) => {
+                self.conflict_policy = policy;
+                if let Err(err) = bridge.set_conflict_policy(policy) {
+                    self.set_error(format!("Failed to save conflict policy: {err}"));
+                } else {
+                    self.push_toast("Saved sync conflict policy", ToastLevel::Info);
+                }
+            }
+            StudioCommand::OpenConflictModal => {
+                self.conflict_modal_open = true;
+            }
+            StudioCommand::CloseConflictModal => {
+                self.conflict_modal_open = false;
+            }
+            StudioCommand::ApplySidecarConflict(idx) => {
+                if idx < self.pending_conflicts.len() {
+                    let pending = self.pending_conflicts.remove(idx);
+                    match bridge.apply_sidecar_conflict(&pending, &mut self.write_suppressor) {
+                        Ok(()) => {
+                            self.sync_status = SyncStatus::Dirty;
+                            let _ = self.reload_from_bridge(bridge);
+                            self.push_toast(
+                                "Applied sidecar changes to SQLite",
+                                ToastLevel::Success,
+                            );
+                            if self.pending_conflicts.is_empty() {
+                                self.conflict_modal_open = false;
+                            }
+                        }
+                        Err(err) => {
+                            self.pending_conflicts.insert(idx, pending);
+                            self.set_error(format!("Failed to apply sidecar conflict: {err}"));
+                        }
+                    }
+                }
+            }
+            StudioCommand::RejectSidecarConflict(idx) => {
+                if idx < self.pending_conflicts.len() {
+                    let pending = self.pending_conflicts.remove(idx);
+                    reject_sidecar_conflict(&pending, &mut self.write_suppressor);
+                    self.push_toast(
+                        "Kept SQLite values (external sidecar revision suppressed)",
+                        ToastLevel::Info,
+                    );
+                    if self.pending_conflicts.is_empty() {
+                        self.conflict_modal_open = false;
+                    }
+                }
+            }
+            StudioCommand::RebuildDatabaseFromSidecars => {
+                match bridge.rebuild_database_from_sidecars() {
+                    Ok(report) => {
+                        self.pending_conflicts.clear();
+                        self.conflict_modal_open = false;
+                        self.sync_status = SyncStatus::Dirty;
+                        let _ = self.reload_from_bridge(bridge);
+                        self.push_toast(
+                            format!(
+                                "Rebuilt database: {} asset(s), {} stack(s)",
+                                report.assets_indexed, report.stack_sidecars
+                            ),
+                            ToastLevel::Success,
+                        );
+                    }
+                    Err(err) => {
+                        self.set_error(format!("Rebuild from sidecars failed: {err}"));
+                    }
+                }
+            }
+            StudioCommand::StartBackgroundImport(folder) => {
+                let paths = bridge.paths().clone();
+                let folder_clone = folder.clone();
+                let (tx, rx) = mpsc::channel::<ImportJobMessage>();
+                let _ = tx.send(ImportJobMessage::Progress {
+                    fraction: 0.15,
+                    text: format!("Importing {}...", folder.display()),
+                });
+                let spawn_res = std::thread::Builder::new()
+                    .name("tl-gui-import".to_owned())
+                    .spawn(move || {
+                        let res = (|| -> Result<ImportReport, String> {
+                            let mut bg_db = LibraryDb::open(&paths).map_err(|e| e.to_string())?;
+                            let canon = std::fs::canonicalize(&folder_clone)
+                                .unwrap_or_else(|_| folder_clone.clone());
+                            let roots = bg_db.list_roots().map_err(|e| e.to_string())?;
+                            let inside_root = roots.iter().any(|r| {
+                                let rc = std::fs::canonicalize(&r.abs_path)
+                                    .unwrap_or_else(|_| r.abs_path.clone());
+                                canon.starts_with(&rc)
+                            });
+                            if !inside_root {
+                                bg_db
+                                    .add_root(Some(&paths), &canon, None)
+                                    .map_err(|e| e.to_string())?;
+                            }
+                            let _ = tx.send(ImportJobMessage::Progress {
+                                fraction: 0.5,
+                                text: format!("Scanning & indexing {}...", canon.display()),
+                            });
+                            let report = import_folder(
+                                &mut bg_db,
+                                &paths,
+                                &canon,
+                                ImportOptions {
+                                    parse_xmp: true,
+                                    dry_run: false,
+                                },
+                            )
+                            .map_err(|e| e.to_string())?;
+                            let _ = tx.send(ImportJobMessage::Progress {
+                                fraction: 0.95,
+                                text: "Finalizing library snapshot...".to_owned(),
+                            });
+                            Ok(report)
+                        })();
+                        let _ = tx.send(ImportJobMessage::Finished(res));
+                    });
+                match spawn_res {
+                    Ok(_) => {
+                        self.import_job = Some(ImportJobState {
+                            folder,
+                            fraction: 0.15,
+                            status_text: "Starting folder import...".to_owned(),
+                            rx,
+                        });
+                    }
+                    Err(err) => {
+                        self.set_error(format!("Failed to start background import: {err}"));
                     }
                 }
             }

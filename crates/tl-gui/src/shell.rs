@@ -5,7 +5,8 @@ use std::time::Instant;
 
 use egui::{Align, Key, Layout, Panel, RichText, Ui, ViewportCommand};
 use tl_core::config::{
-    CopyPathModifier, MAX_GALLERY_TILE_SIZE, MIN_GALLERY_TILE_SIZE, SortOrder, ThemePreference,
+    CopyPathModifier, MAX_GALLERY_TILE_SIZE, MIN_GALLERY_TILE_SIZE, SortOrder, SyncConflictPolicy,
+    ThemePreference,
 };
 
 use crate::bridge::EngineBridge;
@@ -31,12 +32,27 @@ impl StudioShell {
 
         let mut commands = Vec::new();
 
+        // Poll live filesystem watcher, background import progress, and dirty shadow scheduler.
+        state.poll_background_events(bridge);
+        if state.import_job.is_some() {
+            ctx.request_repaint();
+        }
+
+        // Accept drag-and-drop folders onto the studio window.
+        let dropped_files = ctx.input(|i| i.raw.dropped_files.clone());
+        for dropped in dropped_files {
+            let path = dropped.path().to_path_buf();
+            if path.is_dir() {
+                commands.push(StudioCommand::StartBackgroundImport(path));
+            }
+        }
+
         // Drain completed native folder-picker answers (craft-dialogs).
         for (cont, maybe_path) in state.folder_picker.take_answers() {
             if let (crate::platform::DialogContinuation::AddLibraryRoot, Some(path)) =
                 (cont, maybe_path)
             {
-                commands.push(StudioCommand::AddLibraryRoot(path));
+                commands.push(StudioCommand::StartBackgroundImport(path));
             }
         }
 
@@ -61,11 +77,14 @@ impl StudioShell {
 
         Self::show_top_bar(ui, state, &mut commands);
         Self::show_error_banner(ui, state, &mut commands);
+        Self::show_conflict_banner(ui, state, &mut commands);
+        Self::show_import_progress_bar(ui, state);
         Self::show_status_bar(ui, state, bridge);
         Self::show_left_sidebar(ui, state, &mut commands);
         Self::show_right_inspector(ui, state, &mut commands);
         Self::show_center_slot(ui, state, &mut commands);
         Self::show_preferences_window(&ctx, state, &mut commands);
+        Self::show_conflict_modal(&ctx, state, &mut commands);
         crate::ops_ui::show_quick_op_modal(&ctx, state, &mut commands);
         Self::show_toasts(&ctx, state);
 
@@ -333,9 +352,137 @@ impl StudioShell {
                         commands.push(StudioCommand::SetYoutubeMaxBytes(max_kb * 1_000));
                     }
                 });
+
+                ui.separator();
+                ui.heading("Sync & Conflict Policy");
+                let mut policy = state.conflict_policy;
+                let auto_changed = ui
+                    .radio_value(
+                        &mut policy,
+                        SyncConflictPolicy::AutoApplyNewest,
+                        "Auto-apply newest (silent)",
+                    )
+                    .changed();
+                let confirm_changed = ui
+                    .radio_value(
+                        &mut policy,
+                        SyncConflictPolicy::ConfirmBeforeOverwritingSqlite,
+                        "Confirm before overwriting SQLite",
+                    )
+                    .changed();
+                if auto_changed || confirm_changed {
+                    commands.push(StudioCommand::SetConflictPolicy(policy));
+                }
+
+                ui.separator();
+                ui.heading("Database Maintenance");
+                if ui.button("Rebuild Database from Sidecars").clicked() {
+                    commands.push(StudioCommand::RebuildDatabaseFromSidecars);
+                }
             });
         if !open {
             commands.push(StudioCommand::TogglePreferences);
+        }
+    }
+
+    fn show_conflict_banner(ui: &mut Ui, state: &StudioState, commands: &mut Vec<StudioCommand>) {
+        if state.pending_conflicts.is_empty() {
+            return;
+        }
+        Panel::top("tl_conflict_banner").show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(format!(
+                        "{} external sidecar conflict(s) detected",
+                        state.pending_conflicts.len()
+                    ))
+                    .strong()
+                    .color(egui::Color32::from_rgb(245, 158, 11)),
+                );
+                if ui.button("Review Conflicts").clicked() {
+                    commands.push(StudioCommand::OpenConflictModal);
+                }
+            });
+        });
+    }
+
+    fn show_import_progress_bar(ui: &mut Ui, state: &StudioState) {
+        let Some(job) = &state.import_job else {
+            return;
+        };
+        Panel::top("tl_import_progress").show(ui, |ui| {
+            ui.add(
+                egui::ProgressBar::new(job.fraction)
+                    .text(&job.status_text)
+                    .animate(true),
+            );
+        });
+    }
+
+    fn show_conflict_modal(
+        ctx: &egui::Context,
+        state: &StudioState,
+        commands: &mut Vec<StudioCommand>,
+    ) {
+        if !state.conflict_modal_open || state.pending_conflicts.is_empty() {
+            return;
+        }
+        let mut open = true;
+        egui::Window::new("Sidecar Conflict Review")
+            .id(egui::Id::unique("tl_conflict_review_modal"))
+            .open(&mut open)
+            .resizable(true)
+            .default_width(540.0)
+            .show(ctx, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    for (idx, pending) in state.pending_conflicts.iter().enumerate() {
+                        let c = &pending.conflict;
+                        ui.group(|ui| {
+                            ui.label(
+                                RichText::new(format!(
+                                    "{} ({})",
+                                    c.sidecar_rel_path.as_str(),
+                                    c.entity_id
+                                ))
+                                .strong(),
+                            );
+                            let db_ts = c
+                                .db_updated_at
+                                .map(|t| t.to_rfc3339())
+                                .unwrap_or_else(|| "none".to_owned());
+                            ui.small(format!(
+                                "DB updated_at: {db_ts} | Sidecar updated_at: {}",
+                                c.sidecar_updated_at.to_rfc3339()
+                            ));
+                            egui::Grid::new(egui::Id::unique(("tl_conflict_grid", idx)))
+                                .striped(true)
+                                .show(ui, |ui| {
+                                    ui.strong("Field");
+                                    ui.strong("DB Value");
+                                    ui.strong("Sidecar Value");
+                                    ui.end_row();
+                                    for diff in &c.diffs {
+                                        ui.label(&diff.field);
+                                        ui.label(diff.db_value.to_string());
+                                        ui.label(diff.sidecar_value.to_string());
+                                        ui.end_row();
+                                    }
+                                });
+                            ui.horizontal(|ui| {
+                                if ui.button("Apply Sidecar").clicked() {
+                                    commands.push(StudioCommand::ApplySidecarConflict(idx));
+                                }
+                                if ui.button("Keep DB (Reject)").clicked() {
+                                    commands.push(StudioCommand::RejectSidecarConflict(idx));
+                                }
+                            });
+                        });
+                        ui.add_space(6.0);
+                    }
+                });
+            });
+        if !open {
+            commands.push(StudioCommand::CloseConflictModal);
         }
     }
 
