@@ -978,12 +978,18 @@ impl LibraryDb {
     /// counting both direct `asset_tags` and inherited `stack_tags` without double-counting.
     pub fn list_taxonomy_counts(&self) -> Result<Vec<TaxonomyCount>, StorageError> {
         let mut stmt = self.conn.prepare(
-            "SELECT t.kind, t.name,
-                    (SELECT COUNT(*) FROM assets a
-                     WHERE EXISTS (SELECT 1 FROM asset_tags at WHERE at.tag_id = t.id AND at.asset_id = a.id)
-                        OR (a.stack_id IS NOT NULL AND EXISTS (SELECT 1 FROM stack_tags st WHERE st.tag_id = t.id AND st.stack_id = a.stack_id))
-                    ) AS asset_count
+            "WITH tag_assets(tag_id, asset_id) AS (
+                 SELECT at.tag_id, at.asset_id FROM asset_tags at
+                 UNION
+                 SELECT st.tag_id, a.id FROM stack_tags st
+                 JOIN assets a ON a.stack_id = st.stack_id
+             ),
+             counts(tag_id, asset_count) AS (
+                 SELECT tag_id, COUNT(*) FROM tag_assets GROUP BY tag_id
+             )
+             SELECT t.kind, t.name, COALESCE(c.asset_count, 0) AS asset_count
              FROM tags t
+             LEFT JOIN counts c ON c.tag_id = t.id
              ORDER BY t.kind ASC, t.sort_order ASC, t.name ASC",
         )?;
         let rows = stmt.query_map([], |row| {

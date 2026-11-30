@@ -13,6 +13,10 @@ workspace = true
 name = "thumblib"
 path = "src/main.rs"
 
+[[bin]]
+name = "tl-gui-bench"
+path = "src/bin/tl-gui-bench.rs"
+
 [dependencies]
 arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
 clap.workspace = true
