@@ -9,4 +9,6 @@ pub mod config;
 pub mod domain;
 pub mod import;
 pub mod sidecar;
+pub mod stacks;
 pub mod storage;
+pub mod sync;

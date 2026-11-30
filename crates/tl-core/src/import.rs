@@ -14,7 +14,7 @@ use chrono::Utc;
 use serde::Serialize;
 use thiserror::Error;
 
-use crate::config::{AppConfig, AppPaths, ConfigError};
+use crate::config::{AppConfig, AppPaths, ConfigError, SyncConflictPolicy};
 use crate::domain::{
     AgentNote, AssetId, ContentHash, CustomFieldDef, CustomFieldType, CustomFieldValue,
     CustomFields, LogicalAsset, NoteId, RelFilePath, RelFolderPath, Rendition, RenditionFormat,
@@ -293,13 +293,22 @@ pub fn import_folder(
                 }
             }
             if !options.dry_run {
-                db.upsert_stack_sidecar(
-                    owning_root.id,
-                    &folder_rel,
-                    &sidecar_rel,
-                    &stack,
-                    &mtimes,
-                )?;
+                if config.conflict_policy == SyncConflictPolicy::ConfirmBeforeOverwritingSqlite
+                    && db.stack_exists(stack.stack_id)?
+                {
+                    report.warnings.push(ImportWarning {
+                        path: full_path,
+                        reason: "existing stack in SQLite preserved under confirm_before_overwriting_sqlite policy; run sync to review".to_owned(),
+                    });
+                } else {
+                    db.upsert_stack_sidecar(
+                        owning_root.id,
+                        &folder_rel,
+                        &sidecar_rel,
+                        &stack,
+                        &mtimes,
+                    )?;
+                }
             }
             report.existing_sidecars_ingested += 1;
             report.renditions_indexed += rendition_count;
@@ -351,13 +360,22 @@ pub fn import_folder(
                 }
             }
             if !options.dry_run {
-                db.upsert_asset_sidecar(
-                    owning_root.id,
-                    &folder_rel,
-                    &sidecar_rel,
-                    &asset,
-                    &mtimes,
-                )?;
+                if config.conflict_policy == SyncConflictPolicy::ConfirmBeforeOverwritingSqlite
+                    && db.asset_exists(asset.asset_id)?
+                {
+                    report.warnings.push(ImportWarning {
+                        path: full_path,
+                        reason: "existing asset in SQLite preserved under confirm_before_overwriting_sqlite policy; run sync to review".to_owned(),
+                    });
+                } else {
+                    db.upsert_asset_sidecar(
+                        owning_root.id,
+                        &folder_rel,
+                        &sidecar_rel,
+                        &asset,
+                        &mtimes,
+                    )?;
+                }
             }
             report.existing_sidecars_ingested += 1;
             report.renditions_indexed += asset.renditions.len();
