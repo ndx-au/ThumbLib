@@ -774,7 +774,21 @@ pub(crate) fn upsert_asset_sidecar_conn(
     }
 
     let parent_id_str = if link_parent {
-        asset.parent_asset_id.map(|id| id.to_string())
+        match asset.parent_asset_id {
+            Some(pid) => {
+                let exists: i64 = conn.query_row(
+                    "SELECT COUNT(*) FROM assets WHERE id = ?1",
+                    params![pid.to_string()],
+                    |row| row.get(0),
+                )?;
+                if exists > 0 {
+                    Some(pid.to_string())
+                } else {
+                    None
+                }
+            }
+            None => None,
+        }
     } else {
         None
     };

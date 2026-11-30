@@ -88,6 +88,8 @@ pub struct AppConfig {
     pub ui: UiPreferences,
     #[serde(default)]
     pub keybindings: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    pub import: ImportSettings,
 }
 
 impl Settings for AppConfig {
@@ -108,6 +110,7 @@ impl Default for AppConfig {
             custom_field_defs: BTreeMap::new(),
             ui: UiPreferences::default(),
             keybindings: BTreeMap::new(),
+            import: ImportSettings::default(),
         }
     }
 }
@@ -175,6 +178,70 @@ pub enum ThemePreference {
     System,
     Light,
     Dark,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ImportSettings {
+    pub xmp_label_map: BTreeMap<String, String>,
+    pub xmp_collection_prefixes: Vec<String>,
+}
+
+impl Default for ImportSettings {
+    fn default() -> Self {
+        let mut xmp_label_map = BTreeMap::new();
+        xmp_label_map.insert("Red".into(), "wip".into());
+        xmp_label_map.insert("Green".into(), "candidate".into());
+        xmp_label_map.insert("Blue".into(), "testing".into());
+        xmp_label_map.insert("Yellow".into(), "inbox".into());
+        xmp_label_map.insert("Purple".into(), "published".into());
+        Self {
+            xmp_label_map,
+            xmp_collection_prefixes: vec![
+                "collection/".into(),
+                "collection:".into(),
+                "Collection|".into(),
+            ],
+        }
+    }
+}
+
+impl ImportSettings {
+    /// Resolve an `xmp:Label` value to a ThumbLib `state` tag using case-insensitive lookup.
+    pub fn map_xmp_label(&self, label: &str) -> Option<String> {
+        let trimmed = label.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        if let Some(mapped) = self.xmp_label_map.get(trimmed) {
+            return Some(mapped.clone());
+        }
+        self.xmp_label_map
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(trimmed))
+            .map(|(_, v)| v.clone())
+    }
+
+    /// Split a subject into `(is_collection, tag_name)` using configured prefixes.
+    pub fn classify_subject(&self, raw: &str) -> Option<(bool, String)> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        for prefix in &self.xmp_collection_prefixes {
+            if trimmed.len() > prefix.len()
+                && trimmed
+                    .get(..prefix.len())
+                    .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+            {
+                let rest = trimmed[prefix.len()..].trim();
+                if !rest.is_empty() {
+                    return Some((true, rest.to_owned()));
+                }
+            }
+        }
+        Some((false, trimmed.to_owned()))
+    }
 }
 
 impl AppConfig {

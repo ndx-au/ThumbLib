@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<x:xmpmeta xmlns:x="adobe:ns:meta/">
+ <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+  <rdf:Description rdf:about=""
+    xmlns:xmp="http://ns.adobe.com/xap/1.0/"
+    xmlns:dc="http://purl.org/dc/elements/1.1/"
+    xmlns:digiKam="http://www.digikam.org/ns/1.0/"
+    xmp:Label="Purple"
+    xmp:Rating="3">
+   <dc:title>
+    <rdf:Alt>
+     <rdf:li xml:lang="x-default">DigiKam Export</rdf:li>
+    </rdf:Alt>
+   </dc:title>
+   <dc:description>
+    <rdf:Alt>
+     <rdf:li xml:lang="x-default">Tagged via DigiKam workflow</rdf:li>
+    </rdf:Alt>
+   </dc:description>
+   <digiKam:TagsList>
+    <rdf:Seq>
+     <rdf:li>collection/youtube-2026</rdf:li>
+     <rdf:li>face-closeup</rdf:li>
+    </rdf:Seq>
+   </digiKam:TagsList>
+  </rdf:Description>
+ </rdf:RDF>
+</x:xmpmeta>
