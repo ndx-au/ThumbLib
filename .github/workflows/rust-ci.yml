@@ -35,17 +35,17 @@ jobs:
           git --version
 
           ci_dir="$GITHUB_WORKSPACE/target/ci"
-          rustup_bin="$(command -v rustup || true)"
           export RUSTUP_HOME="$ci_dir/rustup" CARGO_HOME="$ci_dir/cargo"
+          export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target"
           export HOME="$ci_dir/home" TMPDIR="$ci_dir/tmp"
           export XDG_CONFIG_HOME="$HOME/.config" XDG_CACHE_HOME="$HOME/.cache"
           export THUMBLIB_CONFIG_DIR="$ci_dir/thumblib"
           mkdir -p "$HOME" "$TMPDIR" "$THUMBLIB_CONFIG_DIR"
 
-          if [[ -z "$rustup_bin" ]]; then
+          rustup_bin="$CARGO_HOME/bin/rustup"
+          if [[ ! -x "$rustup_bin" ]]; then
             curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs -o "$ci_dir/rustup-init.sh"
             sh "$ci_dir/rustup-init.sh" -y --no-modify-path --default-toolchain none
-            rustup_bin="$CARGO_HOME/bin/rustup"
           fi
 
           "$rustup_bin" toolchain install "$RUST_VERSION" --profile minimal --component rustfmt --component clippy
