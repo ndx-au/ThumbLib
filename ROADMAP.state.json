@@ -4,7 +4,7 @@
   "default_branch": "main",
   "roadmap_path": "ROADMAP.md",
   "roadmap_sha256": "628b96aee3c02091dce53dd40bf739126a6dc4f5e1dbb829112f504acc9095a3",
-  "reconciled_at_utc": "2026-11-30T06:54:04Z",
+  "reconciled_at_utc": "2026-11-30T07:23:28Z",
   "fetch_complete": true,
   "anomalies": {
     "missing_mappings": [],
@@ -199,10 +199,11 @@
           ],
           "observed_state": "CLOSED",
           "state_reason": "COMPLETED",
-          "updated_at": "2026-11-30T06:32:30Z",
-          "comment_count": 1,
+          "updated_at": "2026-11-30T07:23:10Z",
+          "comment_count": 3,
           "evidence_links": [
-            "https://github.com/ndx-au/ThumbLib/issues/9#issuecomment-7270754115"
+            "https://github.com/ndx-au/ThumbLib/issues/9#issuecomment-7270754115",
+            "https://github.com/ndx-au/ThumbLib/issues/9#issuecomment-7271672461"
           ],
           "blocking_evidence_links": [],
           "flags": []
@@ -291,10 +292,11 @@
           ],
           "observed_state": "OPEN",
           "state_reason": null,
-          "updated_at": "2026-11-30T06:53:47Z",
-          "comment_count": 1,
+          "updated_at": "2026-11-30T07:23:12Z",
+          "comment_count": 3,
           "evidence_links": [
-            "https://github.com/ndx-au/ThumbLib/issues/13#issuecomment-7271127790"
+            "https://github.com/ndx-au/ThumbLib/issues/13#issuecomment-7271127790",
+            "https://github.com/ndx-au/ThumbLib/issues/13#issuecomment-7271673298"
           ],
           "blocking_evidence_links": [],
           "flags": []
