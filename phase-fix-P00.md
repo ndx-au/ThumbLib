@@ -61,11 +61,16 @@ _None yet (Pass 1)._
 
 - Implemented F01–F04 at `061155ada9dd9729e8bb38ffda9dbb6d431850b1` on `main`.
 - F01: the default cache quota is now decimal 2 GB (`2_000_000_000` bytes); the isolated config save/reload test checks the persisted default.
-- F02: rendition path classification now matches only `renditions[i].filename` or `members[i].renditions[j].filename`; the sidecar suite checks invalid root and member custom fields named `filename` return `Json`, and `{"schema_version":99}` returns `UnsupportedSchemaVersion(99)` without a `kind` field.
+- F02: rendition path classification now matches only `renditions[i].filename` or `members[i].renditions[j].filename`; the sidecar suite checks invalid root and member custom fields named `filename` return `Json`. A Pass 2 challenge at `4da99e8` found that a future schema with a non-string `kind` still failed before version precedence. The follow-up now parses `schema_version` first; tests assert missing and object-valued `kind` at version 99 return `UnsupportedSchemaVersion(99)`, while an object-valued kind at supported version 1 returns `Json`.
 - F03: `Tga` and `Ico` are recognized, serialized using the lower-case names, and ranked with common raster formats before layered sources; regression coverage checks both extensions and selection.
 - F04: ADR-0001 now documents `craft-docpath` and its portable filename and relative-path validation role.
 - Local evidence at the implementation revision: Rust 1.95 `fmt --check`, locked workspace Clippy with `-D warnings`, locked workspace tests (20 passed), and locked workspace build all passed using `/var/tmp/thumblib-p00-fix-target` and isolated HOME/XDG/ThumbLib config paths. The focused `tl-core` sidecar suite passed 10/10.
-- Hosted Rust CI run `46354066643` is running for this revision. Issues `#1`–`#3` and integrated review issue `#5` remain open pending CI evidence and independent Pass 2.
+- Hosted Rust CI run `46354066643` passed for this revision. Issues `#1` and `#2` are closed with evidence; #3 was later reopened for the additional F02 precedence variant, and #5 remains open pending independent Pass 2.
+
+### Follow-up after the Pass 2 challenge
+
+- The reviewer independently confirmed the future-version/non-string-kind F02 variant at `4da99e881e9b55f9d37f66e1925e919f08492cc8`: `{"schema_version":99,"kind":{"name":"asset"}}` returned `Json` instead of `UnsupportedSchemaVersion(99)`. See the reproduction on [#3](https://github.com/ndx-au/ThumbLib/issues/3#issuecomment-7269040532).
+- The two-stage header parser and regression assertions were published in `e28c1a26f26c3bc52f1d8f0ce2ec02e18d9d900b`. Local Rust 1.95 formatting, workspace Clippy, all 20 workspace tests, workspace build, and hosted CI run `46355372059` passed at this revision. Issue #3 was reclosed with evidence; fresh independent Pass 2 is required before P00 closure.
 
 ## Exit gate & known-bad control log (Pass 1)
 
