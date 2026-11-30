@@ -4,7 +4,7 @@
   "default_branch": "main",
   "roadmap_path": "ROADMAP.md",
   "roadmap_sha256": "628b96aee3c02091dce53dd40bf739126a6dc4f5e1dbb829112f504acc9095a3",
-  "reconciled_at_utc": "2026-11-30T06:12:08Z",
+  "reconciled_at_utc": "2026-11-30T06:54:04Z",
   "fetch_complete": true,
   "anomalies": {
     "missing_mappings": [],
@@ -176,11 +176,13 @@
             "Exit Gate 4 (ADR-0003)",
             "Storage/index foundation for Exit Gates 1 & 5"
           ],
-          "observed_state": "OPEN",
-          "state_reason": null,
-          "updated_at": "2026-11-30T06:08:24Z",
-          "comment_count": 0,
-          "evidence_links": [],
+          "observed_state": "CLOSED",
+          "state_reason": "COMPLETED",
+          "updated_at": "2026-11-30T06:26:15Z",
+          "comment_count": 1,
+          "evidence_links": [
+            "https://github.com/ndx-au/ThumbLib/issues/8#issuecomment-7270647041"
+          ],
           "blocking_evidence_links": [],
           "flags": []
         },
@@ -195,11 +197,13 @@
           "assigned_gates": [
             "Exit Gate 2 (core engine & fixtures)"
           ],
-          "observed_state": "OPEN",
-          "state_reason": null,
-          "updated_at": "2026-11-30T06:09:02Z",
-          "comment_count": 0,
-          "evidence_links": [],
+          "observed_state": "CLOSED",
+          "state_reason": "COMPLETED",
+          "updated_at": "2026-11-30T06:32:30Z",
+          "comment_count": 1,
+          "evidence_links": [
+            "https://github.com/ndx-au/ThumbLib/issues/9#issuecomment-7270754115"
+          ],
           "blocking_evidence_links": [],
           "flags": []
         },
@@ -215,11 +219,13 @@
           "assigned_gates": [
             "Exit Gate 3 (core engine & fixtures)"
           ],
-          "observed_state": "OPEN",
-          "state_reason": null,
-          "updated_at": "2026-11-30T06:09:34Z",
-          "comment_count": 0,
-          "evidence_links": [],
+          "observed_state": "CLOSED",
+          "state_reason": "COMPLETED",
+          "updated_at": "2026-11-30T06:36:57Z",
+          "comment_count": 1,
+          "evidence_links": [
+            "https://github.com/ndx-au/ThumbLib/issues/10#issuecomment-7270829578"
+          ],
           "blocking_evidence_links": [],
           "flags": []
         },
@@ -237,11 +243,13 @@
             "Exit Gate 1",
             "CLI entry-point verification for Exit Gates 2-4"
           ],
-          "observed_state": "OPEN",
-          "state_reason": null,
-          "updated_at": "2026-11-30T06:10:08Z",
-          "comment_count": 0,
-          "evidence_links": [],
+          "observed_state": "CLOSED",
+          "state_reason": "COMPLETED",
+          "updated_at": "2026-11-30T06:40:35Z",
+          "comment_count": 1,
+          "evidence_links": [
+            "https://github.com/ndx-au/ThumbLib/issues/11#issuecomment-7270891756"
+          ],
           "blocking_evidence_links": [],
           "flags": []
         },
@@ -256,11 +264,13 @@
           "assigned_gates": [
             "Exit Gate 5"
           ],
-          "observed_state": "OPEN",
-          "state_reason": null,
-          "updated_at": "2026-11-30T06:10:40Z",
-          "comment_count": 0,
-          "evidence_links": [],
+          "observed_state": "CLOSED",
+          "state_reason": "COMPLETED",
+          "updated_at": "2026-11-30T06:53:43Z",
+          "comment_count": 1,
+          "evidence_links": [
+            "https://github.com/ndx-au/ThumbLib/issues/12#issuecomment-7271126311"
+          ],
           "blocking_evidence_links": [],
           "flags": []
         },
@@ -281,14 +291,16 @@
           ],
           "observed_state": "OPEN",
           "state_reason": null,
-          "updated_at": "2026-11-30T06:11:07Z",
-          "comment_count": 0,
-          "evidence_links": [],
+          "updated_at": "2026-11-30T06:53:47Z",
+          "comment_count": 1,
+          "evidence_links": [
+            "https://github.com/ndx-au/ThumbLib/issues/13#issuecomment-7271127790"
+          ],
           "blocking_evidence_links": [],
           "flags": []
         }
       ],
-      "earliest_eligible_slice": "P01-S01",
+      "earliest_eligible_slice": "P01-S06",
       "phase_exit_evidence_links": []
     },
     {
