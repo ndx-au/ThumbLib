@@ -4,12 +4,12 @@ use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 use tl_core::config::{AppConfig, AppPaths, ConfigError, SortOrder, UiPreferences};
-use tl_core::domain::AssetId;
+use tl_core::domain::{AgentNote, AssetId, CustomFieldDef, NoteId, TagNamespace};
 use tl_core::import::{ImportError, ImportOptions, ImportReport, import_folder};
-use tl_core::stacks::{create_stack, remove_from_stack, set_stack_cover};
+use tl_core::stacks::{create_stack, remove_from_stack, set_stack_cover, write_through_asset};
 use tl_core::storage::{
-    AssetQuery, AssetQueryHit, FolderCountSummary, LibraryDb, RootRecord, ShadowBackupReport,
-    StackDetail, StorageError, TaxonomyCount, shadow_backup,
+    AssetQuery, AssetQueryHit, EntityKind, FolderCountSummary, LibraryDb, RootRecord,
+    ShadowBackupReport, StackDetail, StorageError, TaxonomyCount, shadow_backup,
 };
 use tl_core::sync::SyncError;
 
@@ -62,6 +62,8 @@ pub enum BridgeError {
     Sync(#[from] SyncError),
     #[error("trash error: {0}")]
     Trash(String),
+    #[error("validation error: {0}")]
+    Validation(String),
 }
 
 /// Pure-data snapshot returned by [`EngineBridge::load_snapshot`].
@@ -283,6 +285,238 @@ impl EngineBridge {
             self.dirty = true;
         }
         Ok(trashed_assets)
+    }
+
+    /// Execute `mutate` + sidecar write-through for `asset_ids` inside a SQLite `SAVEPOINT`.
+    /// If any sidecar write fails (e.g. read-only directory), rolls back the SQLite changes
+    /// so SQLite stays 100% consistent with on-disk sidecars.
+    fn with_transactional_write_through<F>(
+        &mut self,
+        asset_ids: &[AssetId],
+        mutate: F,
+    ) -> Result<(), BridgeError>
+    where
+        F: FnOnce(&mut LibraryDb) -> Result<(), BridgeError>,
+    {
+        self.db
+            .connection()
+            .execute_batch("SAVEPOINT tl_inspector_tx;")
+            .map_err(StorageError::from)?;
+
+        let result = (|| -> Result<(), BridgeError> {
+            mutate(&mut self.db)?;
+            let mut flushed_stacks = std::collections::BTreeSet::new();
+            for &aid in asset_ids {
+                let detail = self.db.get_asset_detail(aid, false, false)?;
+                if let Some(sid) = detail.stack_id
+                    && !flushed_stacks.insert(sid)
+                {
+                    continue;
+                }
+                write_through_asset(&mut self.db, aid)?;
+            }
+            Ok(())
+        })();
+
+        match result {
+            Ok(()) => {
+                self.db
+                    .connection()
+                    .execute_batch("RELEASE SAVEPOINT tl_inspector_tx;")
+                    .map_err(StorageError::from)?;
+                self.dirty = true;
+                Ok(())
+            }
+            Err(err) => {
+                let _ = self.db.connection().execute_batch(
+                    "ROLLBACK TO SAVEPOINT tl_inspector_tx; RELEASE SAVEPOINT tl_inspector_tx;",
+                );
+                Err(err)
+            }
+        }
+    }
+
+    pub fn set_primary_rendition_tx(
+        &mut self,
+        asset_id: AssetId,
+        filename: &str,
+    ) -> Result<(), BridgeError> {
+        self.with_transactional_write_through(&[asset_id], |db| {
+            db.set_primary_rendition(asset_id, filename)?;
+            Ok(())
+        })
+    }
+
+    pub fn batch_set_state_tx(
+        &mut self,
+        asset_ids: &[AssetId],
+        state: Option<&str>,
+    ) -> Result<(), BridgeError> {
+        self.with_transactional_write_through(asset_ids, |db| {
+            for &aid in asset_ids {
+                db.set_asset_state(aid, state)?;
+            }
+            Ok(())
+        })
+    }
+
+    pub fn batch_add_tag_tx(
+        &mut self,
+        asset_ids: &[AssetId],
+        namespace: TagNamespace,
+        name: &str,
+    ) -> Result<(), BridgeError> {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return Err(BridgeError::Validation(
+                "tag name cannot be empty".to_owned(),
+            ));
+        }
+        self.with_transactional_write_through(asset_ids, |db| {
+            for &aid in asset_ids {
+                let detail = db.get_asset_detail(aid, false, false)?;
+                if let Some(sid) = detail.stack_id
+                    && namespace != TagNamespace::State
+                {
+                    db.add_stack_tag(sid, namespace, trimmed)?;
+                } else {
+                    db.add_asset_tag(aid, namespace, trimmed)?;
+                }
+            }
+            Ok(())
+        })
+    }
+
+    pub fn batch_remove_tag_tx(
+        &mut self,
+        asset_ids: &[AssetId],
+        namespace: TagNamespace,
+        name: &str,
+    ) -> Result<(), BridgeError> {
+        self.with_transactional_write_through(asset_ids, |db| {
+            for &aid in asset_ids {
+                let detail = db.get_asset_detail(aid, false, false)?;
+                let _ = db.remove_asset_tag(aid, namespace, name)?;
+                if let Some(sid) = detail.stack_id
+                    && namespace != TagNamespace::State
+                {
+                    let _ = db.remove_stack_tag(sid, namespace, name)?;
+                }
+            }
+            Ok(())
+        })
+    }
+
+    pub fn update_stack_member_label_tx(
+        &mut self,
+        asset_id: AssetId,
+        label: &str,
+    ) -> Result<(), BridgeError> {
+        self.with_transactional_write_through(&[asset_id], |db| {
+            db.update_stack_member_meta(asset_id, Some(Some(label)), None)?;
+            Ok(())
+        })
+    }
+
+    pub fn reorder_stack_member_tx(
+        &mut self,
+        asset_id: AssetId,
+        delta: isize,
+    ) -> Result<(), BridgeError> {
+        let detail = self.db.get_asset_detail(asset_id, false, true)?;
+        let Some(stack) = detail.stack else {
+            return Err(BridgeError::Validation(
+                "asset is not a member of a stack".to_owned(),
+            ));
+        };
+        let Some(pos) = stack.members.iter().position(|m| m.asset_id == asset_id) else {
+            return Ok(());
+        };
+        let target_isize = pos as isize + delta;
+        if target_isize < 0 || target_isize >= stack.members.len() as isize {
+            return Ok(());
+        }
+        let target = target_isize as usize;
+        let mut order_ids: Vec<AssetId> = stack.members.iter().map(|m| m.asset_id).collect();
+        order_ids.swap(pos, target);
+
+        self.with_transactional_write_through(&[asset_id], |db| {
+            for (idx, &mid) in order_ids.iter().enumerate() {
+                db.update_stack_member_meta(mid, None, Some(idx as u32))?;
+            }
+            Ok(())
+        })
+    }
+
+    pub fn add_note_tx(
+        &mut self,
+        asset_id: AssetId,
+        author: &str,
+        body: &str,
+    ) -> Result<(), BridgeError> {
+        let body = body.trim();
+        if body.is_empty() {
+            return Err(BridgeError::Validation(
+                "note body cannot be empty".to_owned(),
+            ));
+        }
+        let note = AgentNote::new(author.to_owned(), body.to_owned());
+        self.with_transactional_write_through(&[asset_id], |db| {
+            db.add_agent_note(EntityKind::Asset, &asset_id.to_string(), &note)?;
+            Ok(())
+        })
+    }
+
+    pub fn edit_note_tx(
+        &mut self,
+        asset_id: AssetId,
+        note_id: NoteId,
+        new_body: &str,
+    ) -> Result<(), BridgeError> {
+        let trimmed = new_body.trim();
+        if trimmed.is_empty() {
+            return Err(BridgeError::Validation(
+                "note body cannot be empty".to_owned(),
+            ));
+        }
+        self.with_transactional_write_through(&[asset_id], |db| {
+            let updated = db.update_agent_note(note_id, trimmed)?;
+            if !updated {
+                return Err(BridgeError::Storage(StorageError::NotFound {
+                    entity: "note",
+                    id: note_id.to_string(),
+                }));
+            }
+            Ok(())
+        })
+    }
+
+    pub fn batch_set_custom_field_tx(
+        &mut self,
+        asset_ids: &[AssetId],
+        key: &str,
+        raw_value: &str,
+    ) -> Result<(), BridgeError> {
+        let Some(def) = self.db.get_custom_field_def(key)? else {
+            return Err(BridgeError::Validation(format!(
+                "unknown custom field {key:?}"
+            )));
+        };
+        let parsed = crate::inspector::parse_and_validate_custom_field_input(&def, raw_value)
+            .map_err(BridgeError::Validation)?;
+        self.with_transactional_write_through(asset_ids, |db| {
+            for &aid in asset_ids {
+                db.set_custom_field_value(EntityKind::Asset, &aid.to_string(), key, &parsed)?;
+            }
+            Ok(())
+        })
+    }
+
+    pub fn define_custom_field_schema(&mut self, def: &CustomFieldDef) -> Result<(), BridgeError> {
+        self.db.define_custom_field(&self.paths, def)?;
+        self.config = AppConfig::load_or_create(&self.paths)?;
+        self.dirty = true;
+        Ok(())
     }
 
     /// Query assets using `AssetQuery` and apply the requested UI sort order.

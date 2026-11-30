@@ -10,6 +10,7 @@ pub mod app;
 pub mod bridge;
 pub mod clipboard;
 pub mod gallery;
+pub mod inspector;
 pub mod keymap;
 pub mod lightbox;
 pub mod platform;
@@ -24,6 +25,10 @@ pub use clipboard::{
     ClipboardPort, MemoryClipboard, SystemClipboard, format_copied_paths, matches_copy_modifier,
 };
 pub use gallery::{DEFAULT_LOOKAHEAD_ROWS, GridLayout, resolve_selected_primary_paths};
+pub use inspector::{
+    InspectorDrafts, InspectorFieldState, InspectorSnapshot, build_inspector_snapshot,
+    parse_and_validate_custom_field_input,
+};
 pub use keymap::{StudioAction, StudioKeymap};
 pub use lightbox::{
     LightboxCamera, LightboxState, MAX_LIGHTBOX_ZOOM, MIN_LIGHTBOX_ZOOM, PIXEL_GRID_ZOOM_THRESHOLD,

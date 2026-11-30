@@ -218,7 +218,11 @@ impl StudioShell {
         }
     }
 
-    fn show_right_inspector(ui: &mut Ui, state: &StudioState, commands: &mut Vec<StudioCommand>) {
+    fn show_right_inspector(
+        ui: &mut Ui,
+        state: &mut StudioState,
+        commands: &mut Vec<StudioCommand>,
+    ) {
         if !state.preferences.inspector_open {
             return;
         }
@@ -227,13 +231,7 @@ impl StudioShell {
             .default_size(f32::from(state.preferences.inspector_width))
             .size_range(220.0..=560.0)
             .show(ui, |ui| {
-                ui.heading("Inspector");
-                ui.separator();
-                if state.selected_ids.is_empty() {
-                    ui.label("Select an asset to inspect metadata.");
-                } else {
-                    ui.label(format!("{} asset(s) selected", state.selected_ids.len()));
-                }
+                crate::inspector::show_inspector_contents(ui, state, commands);
             });
         let width_u16 = resp.response.rect.width().round().clamp(220.0, 560.0) as u16;
         if width_u16.abs_diff(state.preferences.inspector_width) >= 2 {

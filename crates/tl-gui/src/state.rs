@@ -10,12 +10,13 @@ use tl_core::config::{
     CopyPathModifier, MAX_GALLERY_TILE_SIZE, MIN_GALLERY_TILE_SIZE, SortOrder, ThemePreference,
     UiPreferences,
 };
-use tl_core::domain::{AssetId, RootId, TagNamespace};
+use tl_core::domain::{AssetId, CustomFieldDef, NoteId, RootId, TagNamespace};
 use tl_core::storage::{AssetQuery, AssetQueryHit, RootRecord, TagMatchMode, TaxonomyCount};
 
 use crate::bridge::{EngineBridge, ShadowFlushOutcome, StudioSnapshot, SyncStatus};
 use crate::clipboard::{ClipboardPort, SystemClipboard, format_copied_paths};
 use crate::gallery::resolve_selected_primary_paths;
+use crate::inspector::{InspectorDrafts, InspectorSnapshot, build_inspector_snapshot};
 use crate::keymap::{StudioAction, StudioKeymap};
 use crate::lightbox::LightboxState;
 use crate::platform::{FolderPicker, reveal_in_file_manager};
@@ -120,6 +121,43 @@ pub enum StudioCommand {
     CloseLightbox,
     LightboxStepGallery(isize),
     LightboxStepStack(isize),
+    // RHS Inspector commands (P02-S05)
+    InspectorSetPrimaryRendition {
+        asset_id: AssetId,
+        filename: String,
+    },
+    InspectorBatchSetState(Option<String>),
+    InspectorBatchAddTag {
+        namespace: TagNamespace,
+        name: String,
+    },
+    InspectorBatchRemoveTag {
+        namespace: TagNamespace,
+        name: String,
+    },
+    InspectorSetVariantLabel {
+        asset_id: AssetId,
+        label: String,
+    },
+    InspectorReorderStackMember {
+        asset_id: AssetId,
+        delta: isize,
+    },
+    InspectorAddNote {
+        asset_id: AssetId,
+        author: String,
+        body: String,
+    },
+    InspectorEditNote {
+        asset_id: AssetId,
+        note_id: NoteId,
+        new_body: String,
+    },
+    InspectorBatchSetCustomField {
+        key: String,
+        raw_value: String,
+    },
+    InspectorDefineCustomField(CustomFieldDef),
     // Notifications & shutdown
     PushToast {
         message: String,
@@ -160,6 +198,8 @@ pub struct StudioState {
     pub virtualization_enabled: bool,
     pub programmatic_scroll_y: Option<f32>,
     pub lightbox: Option<LightboxState>,
+    pub inspector_snapshot: InspectorSnapshot,
+    pub inspector_drafts: InspectorDrafts,
     pub preferences_open: bool,
     pub sync_status: SyncStatus,
     pub error_banner: Option<String>,
@@ -212,6 +252,8 @@ impl StudioState {
             virtualization_enabled: true,
             programmatic_scroll_y: None,
             lightbox: None,
+            inspector_snapshot: InspectorSnapshot::default(),
+            inspector_drafts: InspectorDrafts::default(),
             preferences_open: false,
             sync_status: if bridge.is_dirty() {
                 SyncStatus::Dirty
@@ -321,7 +363,27 @@ impl StudioState {
         } else {
             SyncStatus::Synced
         };
+        self.refresh_inspector(bridge);
         Ok(())
+    }
+
+    /// Recompute [`InspectorSnapshot`] for the current selection and sync draft inputs.
+    pub fn refresh_inspector(&mut self, bridge: &EngineBridge) {
+        let ordered_ids: Vec<AssetId> = self
+            .assets
+            .iter()
+            .filter(|a| self.selected_ids.contains(&a.asset_id))
+            .map(|a| a.asset_id)
+            .collect();
+        match build_inspector_snapshot(bridge, &ordered_ids) {
+            Ok(snap) => {
+                self.inspector_drafts.sync_from_snapshot(&snap);
+                self.inspector_snapshot = snap;
+            }
+            Err(err) => {
+                self.set_error(format!("Failed to load inspector metadata: {err}"));
+            }
+        }
     }
 
     pub fn push_toast(&mut self, message: impl Into<String>, level: ToastLevel) {
@@ -663,6 +725,7 @@ impl StudioState {
                 self.selected_ids.insert(asset_id);
                 self.selection_anchor = Some(asset_id);
                 self.selection_focus = Some(asset_id);
+                self.refresh_inspector(bridge);
             }
             StudioCommand::ToggleSelectAsset(asset_id) => {
                 if !self.selected_ids.remove(&asset_id) {
@@ -670,6 +733,7 @@ impl StudioState {
                 }
                 self.selection_anchor = Some(asset_id);
                 self.selection_focus = Some(asset_id);
+                self.refresh_inspector(bridge);
             }
             StudioCommand::SelectRangeTo(target_idx) => {
                 if let Some(target_hit) = self.assets.get(target_idx) {
@@ -690,6 +754,7 @@ impl StudioState {
                     if self.selection_anchor.is_none() {
                         self.selection_anchor = Some(target_hit.asset_id);
                     }
+                    self.refresh_inspector(bridge);
                 }
             }
             StudioCommand::MoveSelectionBy { delta, extend } => {
@@ -728,6 +793,7 @@ impl StudioState {
                     self.selection_anchor = Some(next_id);
                     self.selection_focus = Some(next_id);
                 }
+                self.refresh_inspector(bridge);
             }
             StudioCommand::SelectAllVisible => {
                 self.selected_ids = self.assets.iter().map(|a| a.asset_id).collect();
@@ -735,11 +801,13 @@ impl StudioState {
                     self.selection_anchor = self.assets.first().map(|a| a.asset_id);
                 }
                 self.selection_focus = self.assets.last().map(|a| a.asset_id);
+                self.refresh_inspector(bridge);
             }
             StudioCommand::ClearSelection => {
                 self.selected_ids.clear();
                 self.selection_anchor = None;
                 self.selection_focus = None;
+                self.refresh_inspector(bridge);
             }
             StudioCommand::CopyAssetPathsFromClick(clicked_id) => {
                 let paths: Vec<PathBuf> = if self.selected_ids.len() > 1
@@ -876,6 +944,139 @@ impl StudioState {
                     self.selected_ids.clear();
                     self.selected_ids.insert(next_id);
                     self.selection_focus = Some(next_id);
+                    self.refresh_inspector(bridge);
+                }
+            }
+            StudioCommand::InspectorSetPrimaryRendition { asset_id, filename } => {
+                match bridge.set_primary_rendition_tx(asset_id, &filename) {
+                    Ok(()) => {
+                        self.push_toast(
+                            format!("Set primary rendition: {filename}"),
+                            ToastLevel::Success,
+                        );
+                        if let Err(err) = self.reload_from_bridge(bridge) {
+                            self.set_error(format!("Reload failed: {err}"));
+                        }
+                    }
+                    Err(err) => self.set_error(format!("Set primary rendition failed: {err}")),
+                }
+            }
+            StudioCommand::InspectorBatchSetState(new_state) => {
+                let ids: Vec<AssetId> = self.selected_ids.iter().copied().collect();
+                if ids.is_empty() {
+                    return;
+                }
+                match bridge.batch_set_state_tx(&ids, new_state.as_deref()) {
+                    Ok(()) => {
+                        if let Err(err) = self.reload_from_bridge(bridge) {
+                            self.set_error(format!("Reload failed: {err}"));
+                        }
+                    }
+                    Err(err) => self.set_error(format!("State update failed: {err}")),
+                }
+            }
+            StudioCommand::InspectorBatchAddTag { namespace, name } => {
+                let ids: Vec<AssetId> = self.selected_ids.iter().copied().collect();
+                if ids.is_empty() {
+                    return;
+                }
+                match bridge.batch_add_tag_tx(&ids, namespace, &name) {
+                    Ok(()) => {
+                        if let Err(err) = self.reload_from_bridge(bridge) {
+                            self.set_error(format!("Reload failed: {err}"));
+                        }
+                    }
+                    Err(err) => self.set_error(format!("Tag add failed: {err}")),
+                }
+            }
+            StudioCommand::InspectorBatchRemoveTag { namespace, name } => {
+                let ids: Vec<AssetId> = self.selected_ids.iter().copied().collect();
+                if ids.is_empty() {
+                    return;
+                }
+                match bridge.batch_remove_tag_tx(&ids, namespace, &name) {
+                    Ok(()) => {
+                        if let Err(err) = self.reload_from_bridge(bridge) {
+                            self.set_error(format!("Reload failed: {err}"));
+                        }
+                    }
+                    Err(err) => self.set_error(format!("Tag remove failed: {err}")),
+                }
+            }
+            StudioCommand::InspectorSetVariantLabel { asset_id, label } => {
+                match bridge.update_stack_member_label_tx(asset_id, &label) {
+                    Ok(()) => {
+                        if let Err(err) = self.reload_from_bridge(bridge) {
+                            self.set_error(format!("Reload failed: {err}"));
+                        }
+                    }
+                    Err(err) => self.set_error(format!("Variant label update failed: {err}")),
+                }
+            }
+            StudioCommand::InspectorReorderStackMember { asset_id, delta } => {
+                match bridge.reorder_stack_member_tx(asset_id, delta) {
+                    Ok(()) => {
+                        if let Err(err) = self.reload_from_bridge(bridge) {
+                            self.set_error(format!("Reload failed: {err}"));
+                        }
+                    }
+                    Err(err) => self.set_error(format!("Stack reorder failed: {err}")),
+                }
+            }
+            StudioCommand::InspectorAddNote {
+                asset_id,
+                author,
+                body,
+            } => match bridge.add_note_tx(asset_id, &author, &body) {
+                Ok(()) => {
+                    self.push_toast("Added note", ToastLevel::Success);
+                    if let Err(err) = self.reload_from_bridge(bridge) {
+                        self.set_error(format!("Reload failed: {err}"));
+                    }
+                }
+                Err(err) => self.set_error(format!("Add note failed: {err}")),
+            },
+            StudioCommand::InspectorEditNote {
+                asset_id,
+                note_id,
+                new_body,
+            } => match bridge.edit_note_tx(asset_id, note_id, &new_body) {
+                Ok(()) => {
+                    self.push_toast("Updated note", ToastLevel::Success);
+                    if let Err(err) = self.reload_from_bridge(bridge) {
+                        self.set_error(format!("Reload failed: {err}"));
+                    }
+                }
+                Err(err) => self.set_error(format!("Edit note failed: {err}")),
+            },
+            StudioCommand::InspectorBatchSetCustomField { key, raw_value } => {
+                let ids: Vec<AssetId> = self.selected_ids.iter().copied().collect();
+                if ids.is_empty() {
+                    return;
+                }
+                match bridge.batch_set_custom_field_tx(&ids, &key, &raw_value) {
+                    Ok(()) => {
+                        if let Err(err) = self.reload_from_bridge(bridge) {
+                            self.set_error(format!("Reload failed: {err}"));
+                        }
+                    }
+                    Err(err) => {
+                        self.set_error(format!("Custom field update failed: {err}"));
+                    }
+                }
+            }
+            StudioCommand::InspectorDefineCustomField(def) => {
+                match bridge.define_custom_field_schema(&def) {
+                    Ok(()) => {
+                        self.push_toast(
+                            format!("Defined custom field \"{}\"", def.label),
+                            ToastLevel::Success,
+                        );
+                        if let Err(err) = self.reload_from_bridge(bridge) {
+                            self.set_error(format!("Reload failed: {err}"));
+                        }
+                    }
+                    Err(err) => self.set_error(format!("Define custom field failed: {err}")),
                 }
             }
             StudioCommand::PushToast { message, level } => {

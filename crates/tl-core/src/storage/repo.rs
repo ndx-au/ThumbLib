@@ -419,6 +419,125 @@ impl LibraryDb {
         list_agent_notes_conn(&self.conn, entity_kind, entity_id)
     }
 
+    /// Update an existing agent or creator note body and refresh FTS5.
+    pub fn update_agent_note(&self, note_id: NoteId, new_body: &str) -> Result<bool, StorageError> {
+        let row: Option<(String, String)> = self
+            .conn
+            .query_row(
+                "SELECT entity_kind, entity_id FROM agent_notes WHERE id = ?1",
+                params![note_id.to_string()],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let Some((kind_str, entity_id)) = row else {
+            return Ok(false);
+        };
+        let affected = self.conn.execute(
+            "UPDATE agent_notes SET body = ?1 WHERE id = ?2",
+            params![new_body, note_id.to_string()],
+        )?;
+        let kind = if kind_str == "stack" {
+            EntityKind::Stack
+        } else {
+            EntityKind::Asset
+        };
+        self.sync_fts_for_entity(kind, &entity_id)?;
+        Ok(affected > 0)
+    }
+
+    /// Replace an asset's `state` tag (clearing prior state tags on the asset and inserting `state`
+    /// if `Some`).
+    pub fn set_asset_state(
+        &self,
+        asset_id: AssetId,
+        state: Option<&str>,
+    ) -> Result<(), StorageError> {
+        let aid = asset_id.to_string();
+        self.conn.execute(
+            "DELETE FROM asset_tags
+             WHERE asset_id = ?1
+               AND tag_id IN (SELECT id FROM tags WHERE kind = 'state')",
+            params![aid],
+        )?;
+        if let Some(name) = state.map(str::trim).filter(|s| !s.is_empty()) {
+            self.add_asset_tag(asset_id, TagNamespace::State, name)?;
+        } else {
+            self.sync_fts_for_asset(asset_id)?;
+        }
+        Ok(())
+    }
+
+    /// Set which sibling rendition of `asset_id` is marked `is_primary = 1`.
+    pub fn set_primary_rendition(
+        &self,
+        asset_id: AssetId,
+        filename: &str,
+    ) -> Result<(), StorageError> {
+        let aid = asset_id.to_string();
+        let exists: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM renditions WHERE asset_id = ?1 AND filename = ?2",
+            params![aid, filename],
+            |row| row.get(0),
+        )?;
+        if exists == 0 {
+            return Err(StorageError::NotFound {
+                entity: "rendition",
+                id: format!("{asset_id}/{filename}"),
+            });
+        }
+        self.conn.execute(
+            "UPDATE renditions SET is_primary = CASE WHEN filename = ?2 THEN 1 ELSE 0 END WHERE asset_id = ?1",
+            params![aid, filename],
+        )?;
+        Ok(())
+    }
+
+    /// Update a stack member's `variant_label` and/or `stack_order`.
+    pub fn update_stack_member_meta(
+        &self,
+        asset_id: AssetId,
+        variant_label: Option<Option<&str>>,
+        stack_order: Option<u32>,
+    ) -> Result<(), StorageError> {
+        let aid = asset_id.to_string();
+        if let Some(label_opt) = variant_label {
+            let cleaned = label_opt.map(str::trim).filter(|s| !s.is_empty());
+            self.conn.execute(
+                "UPDATE assets SET variant_label = ?1 WHERE id = ?2",
+                params![cleaned, aid],
+            )?;
+        }
+        if let Some(order) = stack_order {
+            self.conn.execute(
+                "UPDATE assets SET stack_order = ?1 WHERE id = ?2",
+                params![i64::from(order), aid],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// List direct remix descendants (`assets.parent_asset_id == parent_id`).
+    pub fn list_derived_assets(
+        &self,
+        parent_id: AssetId,
+    ) -> Result<Vec<(AssetId, String)>, StorageError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, stem FROM assets WHERE parent_asset_id = ?1 ORDER BY stem ASC, id ASC",
+        )?;
+        let rows = stmt.query_map(params![parent_id.to_string()], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (id_str, stem) = row?;
+            let id: AssetId = id_str.parse().map_err(|_| {
+                StorageError::InvalidRowData(format!("invalid derived asset_id {id_str:?}"))
+            })?;
+            out.push((id, stem));
+        }
+        Ok(out)
+    }
+
     /// Upsert a standalone `<stem>.tl.json` logical asset into SQLite + `search_fts`.
     /// If `asset.stack_id` is set (cross-folder stack), ensures the `stacks` header exists.
     pub fn upsert_asset_sidecar(
