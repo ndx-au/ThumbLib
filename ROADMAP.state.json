@@ -4,7 +4,7 @@
   "default_branch": "main",
   "roadmap_path": "ROADMAP.md",
   "roadmap_sha256": "a047a48fa017bb9c6cfe0279607cda59ef00d2cb4406656fa004d1121d50f61a",
-  "reconciled_at_utc": "2026-11-30T03:59:23Z",
+  "reconciled_at_utc": "2026-11-30T04:07:50Z",
   "fetch_complete": true,
   "anomalies": {
     "missing_mappings": [],
@@ -16,8 +16,8 @@
       "phase_id": "P00",
       "milestone_id": "M0",
       "title": "Workspace Bootstrap, Ecosystem Pinning & Domain Contracts",
-      "status": "in_progress",
-      "complete": false,
+      "status": "complete",
+      "complete": true,
       "required_slices": [
         "P00-S01",
         "P00-S02",
@@ -57,12 +57,13 @@
           "assigned_gates": [
             "Exit Gate 3"
           ],
-          "observed_state": "OPEN",
-          "state_reason": "REOPENED",
-          "updated_at": "2026-11-30T03:56:25Z",
-          "comment_count": 3,
+          "observed_state": "CLOSED",
+          "state_reason": "COMPLETED",
+          "updated_at": "2026-11-30T04:00:53Z",
+          "comment_count": 4,
           "evidence_links": [
-            "https://github.com/ndx-au/ThumbLib/issues/2#issuecomment-7266866438"
+            "https://github.com/ndx-au/ThumbLib/issues/2#issuecomment-7266866438",
+            "https://github.com/ndx-au/ThumbLib/issues/2#issuecomment-7268391443"
           ],
           "blocking_evidence_links": [],
           "flags": []
@@ -79,12 +80,13 @@
             "Exit Gate 2",
             "Exit Gate 4 (ADR-0002)"
           ],
-          "observed_state": "OPEN",
-          "state_reason": "REOPENED",
-          "updated_at": "2026-11-30T03:59:21Z",
-          "comment_count": 2,
+          "observed_state": "CLOSED",
+          "state_reason": "COMPLETED",
+          "updated_at": "2026-11-30T04:00:57Z",
+          "comment_count": 3,
           "evidence_links": [
-            "https://github.com/ndx-au/ThumbLib/issues/3#issuecomment-7266990549"
+            "https://github.com/ndx-au/ThumbLib/issues/3#issuecomment-7266990549",
+            "https://github.com/ndx-au/ThumbLib/issues/3#issuecomment-7268392286"
           ],
           "blocking_evidence_links": [],
           "flags": []
@@ -124,17 +126,21 @@
           "assigned_gates": [
             "Integrated P00 Phase-Exit Gate"
           ],
-          "observed_state": "OPEN",
-          "state_reason": null,
-          "updated_at": "2026-11-30T03:58:27Z",
-          "comment_count": 2,
-          "evidence_links": [],
+          "observed_state": "CLOSED",
+          "state_reason": "COMPLETED",
+          "updated_at": "2026-11-30T04:07:47Z",
+          "comment_count": 3,
+          "evidence_links": [
+            "https://github.com/ndx-au/ThumbLib/issues/5#issuecomment-7268481782"
+          ],
           "blocking_evidence_links": [],
           "flags": []
         }
       ],
-      "earliest_eligible_slice": "P00-S02",
-      "phase_exit_evidence_links": []
+      "earliest_eligible_slice": null,
+      "phase_exit_evidence_links": [
+        "https://github.com/ndx-au/ThumbLib/issues/5#issuecomment-7268481782"
+      ]
     },
     {
       "phase_id": "P01",
