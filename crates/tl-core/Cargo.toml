@@ -26,6 +26,8 @@ craft-kra.workspace = true
 craft-psd.workspace = true
 craft-settings.workspace = true
 craft-svg.workspace = true
+craft-video.workspace = true
+craft-webp.workspace = true
 blake3 = { version = "1.8", default-features = false, features = ["std", "pure"] }
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "serde", "std"] }
 dirs = "7"
@@ -36,6 +38,7 @@ serde.workspace = true
 serde_json.workspace = true
 serde_path_to_error = "0.1"
 thiserror.workspace = true
+trash.workspace = true
 ulid = { version = "1", features = ["serde"] }
 
 [dev-dependencies]

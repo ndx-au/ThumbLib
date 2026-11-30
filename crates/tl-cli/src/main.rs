@@ -15,6 +15,10 @@ use serde::Serialize;
 use tl_core::config::{AppConfig, AppPaths, ConfigError};
 use tl_core::domain::{AgentNote, AssetId, CustomFieldDef, CustomFieldType, StackId, TagNamespace};
 use tl_core::import::{ImportOptions, import_folder};
+use tl_core::ops::{
+    ConvertFormat, ConvertRequest, CropRequest, OutputMode, ResampleFilter, ResizePreset,
+    ResizeRequest, SystemTrash, op_convert, op_crop, op_resize, resolve_asset_target,
+};
 use tl_core::stacks::{
     add_to_stack, create_stack, remove_from_stack, set_stack_cover, write_through_asset,
 };
@@ -136,6 +140,23 @@ const MUTATION_ALLOWED_FIELDS: &[&str] = &[
     "dissolved",
     "stack",
 ];
+const OP_ALLOWED_FIELDS: &[&str] = &[
+    "operation",
+    "source_asset_id",
+    "result_asset_id",
+    "parent_asset_id",
+    "stack_id",
+    "output_mode",
+    "output_path",
+    "format",
+    "width",
+    "height",
+    "input_bytes",
+    "output_bytes",
+    "quality_used",
+    "blake3",
+    "trashed_original",
+];
 
 #[derive(Parser)]
 #[command(name = "tl", version, about = "ThumbLib visual asset manager")]
@@ -238,10 +259,77 @@ enum Command {
         #[command(subcommand)]
         command: StackCommand,
     },
+    /// Built-in non-destructive image operations (resize, crop, convert, YouTube <= 2 MB solver).
+    Op {
+        #[command(subcommand)]
+        command: OpCommand,
+    },
     /// Database maintenance, verification, shadow backups, and disaster recovery.
     Db {
         #[command(subcommand)]
         command: DbCommand,
+    },
+}
+
+#[derive(Subcommand)]
+enum OpCommand {
+    /// Resize an indexed asset using explicit dimensions, percentage scale, or creator presets.
+    Resize {
+        target: String,
+        #[arg(long)]
+        width: Option<u32>,
+        #[arg(long)]
+        height: Option<u32>,
+        #[arg(long)]
+        scale: Option<f32>,
+        #[arg(long)]
+        preset: Option<String>,
+        #[arg(long, default_value_t = false)]
+        no_aspect_lock: bool,
+        #[arg(long, default_value = "lanczos3")]
+        filter: String,
+        #[arg(long, conflicts_with = "overwrite")]
+        as_variant: bool,
+        #[arg(long, conflicts_with = "as_variant")]
+        overwrite: bool,
+        #[arg(long)]
+        no_trash: bool,
+    },
+    /// Crop an indexed asset to an exact pixel rectangle (with canvas bounds validation).
+    Crop {
+        target: String,
+        #[arg(long)]
+        x: u32,
+        #[arg(long)]
+        y: u32,
+        #[arg(long)]
+        width: u32,
+        #[arg(long)]
+        height: u32,
+        #[arg(long, conflicts_with = "overwrite")]
+        as_variant: bool,
+        #[arg(long, conflicts_with = "as_variant")]
+        overwrite: bool,
+        #[arg(long)]
+        no_trash: bool,
+    },
+    /// Convert an indexed asset to PNG, JPEG, WebP, AVIF, or JXL (with optional --max-kb solver).
+    Convert {
+        target: String,
+        #[arg(long)]
+        format: String,
+        #[arg(long, default_value_t = 85)]
+        quality: u8,
+        #[arg(long)]
+        strip_metadata: bool,
+        #[arg(long)]
+        max_kb: Option<u32>,
+        #[arg(long, conflicts_with = "overwrite")]
+        as_variant: bool,
+        #[arg(long, conflicts_with = "as_variant")]
+        overwrite: bool,
+        #[arg(long)]
+        no_trash: bool,
     },
 }
 
@@ -435,7 +523,160 @@ fn main() -> ExitCode {
         Some(Command::Gui { open, extra_args }) => {
             run_gui(args.config_dir, open, &extra_args, json)
         }
+        Some(Command::Op { command }) => run_op(args.config_dir, command, json, fields),
         Some(Command::Db { command }) => run_db(args.config_dir, command, json, fields),
+    }
+}
+
+fn run_op(
+    config_dir: Option<PathBuf>,
+    command: OpCommand,
+    json: bool,
+    fields: Option<&str>,
+) -> ExitCode {
+    let projected = match parse_and_validate_fields(fields, OP_ALLOWED_FIELDS) {
+        Ok(f) => f,
+        Err(err) => return report_error(json, err.code, &err.message),
+    };
+    let (paths, _) = match config_paths(config_dir) {
+        Ok(pair) => pair,
+        Err(error) => return report_error(json, error.code(), &error),
+    };
+    let mut db = match LibraryDb::open(&paths) {
+        Ok(db) => db,
+        Err(error) => return report_error(json, error.code(), &error),
+    };
+
+    let trash = SystemTrash;
+    let outcome = match command {
+        OpCommand::Resize {
+            target,
+            width,
+            height,
+            scale,
+            preset,
+            no_aspect_lock,
+            filter,
+            as_variant,
+            overwrite,
+            no_trash,
+        } => {
+            let parsed_preset = match preset {
+                Some(raw) => match raw.parse::<ResizePreset>() {
+                    Ok(p) => Some(p),
+                    Err(msg) => return report_error(json, "invalid_op_arguments", &msg),
+                },
+                None => None,
+            };
+            let parsed_filter = match filter.parse::<ResampleFilter>() {
+                Ok(f) => f,
+                Err(msg) => return report_error(json, "invalid_op_arguments", &msg),
+            };
+            let _ = as_variant;
+            let output_mode = if overwrite {
+                OutputMode::Overwrite {
+                    use_trash: !no_trash,
+                }
+            } else {
+                OutputMode::NewStackVariant
+            };
+            let asset = match resolve_asset_target(&db, &target) {
+                Ok(a) => a,
+                Err(error) => return report_error(json, error.code(), &error),
+            };
+            let req = ResizeRequest {
+                width,
+                height,
+                scale_percent: scale,
+                preset: parsed_preset,
+                keep_aspect: !no_aspect_lock,
+                filter: parsed_filter,
+                output_mode,
+            };
+            op_resize(&mut db, asset.asset_id, &req, &trash)
+        }
+        OpCommand::Crop {
+            target,
+            x,
+            y,
+            width,
+            height,
+            as_variant,
+            overwrite,
+            no_trash,
+        } => {
+            let _ = as_variant;
+            let output_mode = if overwrite {
+                OutputMode::Overwrite {
+                    use_trash: !no_trash,
+                }
+            } else {
+                OutputMode::NewStackVariant
+            };
+            let asset = match resolve_asset_target(&db, &target) {
+                Ok(a) => a,
+                Err(error) => return report_error(json, error.code(), &error),
+            };
+            let req = CropRequest {
+                x,
+                y,
+                width,
+                height,
+                output_mode,
+            };
+            op_crop(&mut db, asset.asset_id, &req, &trash)
+        }
+        OpCommand::Convert {
+            target,
+            format,
+            quality,
+            strip_metadata,
+            max_kb,
+            as_variant,
+            overwrite,
+            no_trash,
+        } => {
+            let parsed_format = match format.parse::<ConvertFormat>() {
+                Ok(f) => f,
+                Err(msg) => return report_error(json, "invalid_op_arguments", &msg),
+            };
+            let output_mode = if overwrite {
+                OutputMode::Overwrite {
+                    use_trash: !no_trash,
+                }
+            } else if as_variant {
+                OutputMode::NewStackVariant
+            } else {
+                OutputMode::SiblingRendition
+            };
+            let asset = match resolve_asset_target(&db, &target) {
+                Ok(a) => a,
+                Err(error) => return report_error(json, error.code(), &error),
+            };
+            let req = ConvertRequest {
+                format: parsed_format,
+                quality,
+                strip_metadata,
+                max_kb,
+                output_mode,
+            };
+            op_convert(&mut db, asset.asset_id, &req, &trash)
+        }
+    };
+
+    match outcome {
+        Ok(res) => emit_output(json, projected.as_deref(), &res, || {
+            format!(
+                "{} -> {} ({}x{}, {} bytes, blake3 {})",
+                res.operation,
+                res.output_path.display(),
+                res.width,
+                res.height,
+                res.output_bytes,
+                res.blake3
+            )
+        }),
+        Err(error) => report_error(json, error.code(), &error),
     }
 }
 
