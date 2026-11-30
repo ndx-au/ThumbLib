@@ -9,13 +9,15 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: rust-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   workspace:
-    # The self-hosted runner executes code from trusted branches in this repository.
-    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on:
-      group: linux-ci
-      labels: ndx-linux
+    # Public repository: use ephemeral GitHub-hosted ubuntu-latest
+    # (ndx-au's self-hosted linux-ci pool is restricted to private repositories).
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -31,6 +33,7 @@ jobs:
         run: |
           set -euo pipefail
           echo "Running on $RUNNER_NAME ($RUNNER_OS/$RUNNER_ARCH)"
+          df -h "$GITHUB_WORKSPACE"
           cc --version
           git --version
 

@@ -5,9 +5,8 @@ permissions: {}
 
 jobs:
   check-runner:
-    runs-on:
-      group: linux-ci
-      labels: ndx-linux
+    # Public repository: use GitHub-hosted Linux runner (ndx-au linux-ci is private-only).
+    runs-on: ubuntu-latest
     steps:
       - name: Show assigned runner
         run: echo "Running on $RUNNER_NAME ($RUNNER_OS/$RUNNER_ARCH)"

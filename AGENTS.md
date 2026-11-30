@@ -29,6 +29,7 @@ Apply these project-specific invariants across all slices and reviews:
   - Bind `tl daemon` strictly to loopback (`127.0.0.1`) and/or a local IPC socket (Unix domain socket / Windows Named Pipe) authenticated by a `0600` local bearer token (`daemon.token`).
   - Ship zero telemetry and zero unsolicited outbound network calls; outbound network access is permitted only for an explicit, user-initiated PhotoCraft release check/download from `storytold/photocraft` with SHA-256 verification.
   - Always isolate tests and local verification runs with temporary directories via `--config-dir` or `THUMBLIB_CONFIG_DIR` so developer home directories are never mutated.
+  - Never place Rust `CARGO_TARGET_DIR`, scratch git worktrees, or CI parity checkouts under `/tmp` (RAM-backed `tmpfs` on Linux workstations); use disk-backed `/var/tmp` or repo-local directories, keep local `CARGO_BUILD_JOBS` bounded, and remove temporary worktrees/targets after verification.
 
 ## Implement and verify
 
@@ -72,4 +73,4 @@ Append exactly one entry for each meaningful session, including partial work, de
 
 ## CI runner selection
 
-Use the `linux-ci` runner group with the `ndx-linux` label for trusted general-purpose Linux CI jobs (`P00`–`P05`). Reserve `lab` for jobs that need lab resources and `production` for deployment workflows. Cross-platform macOS and Windows qualification jobs in `M3` (`P05`) must document their runner/qualification environment on the owning workslice issues. Use the manual [CI runner check](.github/workflows/ci.yml) to verify repository access.
+`ndx-au/ThumbLib` is a **public** repository. Per `ndx-au/github-runners` security policy, the self-hosted `linux-ci` (`ndx-linux`) runner group is restricted to private `ndx-au` repositories (`allows_public_repositories=false`). Run public-repository CI jobs on ephemeral GitHub-hosted runners (`ubuntu-latest` for Linux in `P00`–`P05`, plus `macos-latest` and `windows-latest` for cross-platform qualification in `M3` / `P05`) with least-privilege permissions (`contents: read`) and `persist-credentials: false`. Reserve `linux-ci`, `lab` and `production` exclusively for private `ndx-au` repositories. Use the manual [CI runner check](.github/workflows/ci.yml) to verify runner assignment.
