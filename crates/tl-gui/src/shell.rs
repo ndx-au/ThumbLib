@@ -40,6 +40,16 @@ impl StudioShell {
             }
         }
 
+        // When the full-screen Lightbox is open, render it full-screen and bypass gallery panels.
+        if state.lightbox.is_some() {
+            crate::lightbox::show_lightbox_overlay(ui, state, bridge, &mut commands);
+            Self::show_toasts(&ctx, state);
+            for cmd in commands {
+                state.apply_command(cmd, bridge);
+            }
+            return;
+        }
+
         // Collect keyboard actions via craft-keymap, respecting active text input focus.
         let typing = ctx.egui_wants_keyboard_input();
         for action in state.keymap.collect_frame_actions(&ctx, typing) {

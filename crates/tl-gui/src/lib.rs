@@ -11,6 +11,7 @@ pub mod bridge;
 pub mod clipboard;
 pub mod gallery;
 pub mod keymap;
+pub mod lightbox;
 pub mod platform;
 pub mod preview;
 pub mod shell;
@@ -24,6 +25,9 @@ pub use clipboard::{
 };
 pub use gallery::{DEFAULT_LOOKAHEAD_ROWS, GridLayout, resolve_selected_primary_paths};
 pub use keymap::{StudioAction, StudioKeymap};
+pub use lightbox::{
+    LightboxCamera, LightboxState, MAX_LIGHTBOX_ZOOM, MIN_LIGHTBOX_ZOOM, PIXEL_GRID_ZOOM_THRESHOLD,
+};
 pub use platform::{DialogContinuation, FolderPicker, resolve_visuals, reveal_in_file_manager};
 pub use preview::{
     CachedPreview, DecodedRgba, GRID_PREVIEW_MAX_EDGE, MAX_PREVIEW_DIMENSION, PreviewCache,

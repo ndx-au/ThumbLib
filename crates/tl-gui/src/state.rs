@@ -17,6 +17,7 @@ use crate::bridge::{EngineBridge, ShadowFlushOutcome, StudioSnapshot, SyncStatus
 use crate::clipboard::{ClipboardPort, SystemClipboard, format_copied_paths};
 use crate::gallery::resolve_selected_primary_paths;
 use crate::keymap::{StudioAction, StudioKeymap};
+use crate::lightbox::LightboxState;
 use crate::platform::{FolderPicker, reveal_in_file_manager};
 use crate::preview::PreviewCache;
 use crate::sidebar::{FolderTreeNode, build_folder_tree};
@@ -116,6 +117,9 @@ pub enum StudioCommand {
     RemoveAssetFromStack(AssetId),
     TrashAssets(Vec<AssetId>),
     OpenLightbox(AssetId),
+    CloseLightbox,
+    LightboxStepGallery(isize),
+    LightboxStepStack(isize),
     // Notifications & shutdown
     PushToast {
         message: String,
@@ -155,7 +159,7 @@ pub struct StudioState {
     pub last_grid_columns: usize,
     pub virtualization_enabled: bool,
     pub programmatic_scroll_y: Option<f32>,
-    pub active_lightbox_asset: Option<AssetId>,
+    pub lightbox: Option<LightboxState>,
     pub preferences_open: bool,
     pub sync_status: SyncStatus,
     pub error_banner: Option<String>,
@@ -207,7 +211,7 @@ impl StudioState {
             last_grid_columns: 1,
             virtualization_enabled: true,
             programmatic_scroll_y: None,
-            active_lightbox_asset: None,
+            lightbox: None,
             preferences_open: false,
             sync_status: if bridge.is_dirty() {
                 SyncStatus::Dirty
@@ -369,7 +373,9 @@ impl StudioState {
             StudioAction::ToggleInspector => Some(StudioCommand::ToggleInspector),
             StudioAction::SelectAll => Some(StudioCommand::SelectAllVisible),
             StudioAction::Escape => {
-                if self.preferences_open {
+                if self.lightbox.is_some() {
+                    Some(StudioCommand::CloseLightbox)
+                } else if self.preferences_open {
                     Some(StudioCommand::TogglePreferences)
                 } else if !self.selected_ids.is_empty() {
                     Some(StudioCommand::ClearSelection)
@@ -377,10 +383,15 @@ impl StudioState {
                     None
                 }
             }
-            StudioAction::OpenLightbox => self
-                .selection_focus
-                .or_else(|| self.selected_ids.iter().next().copied())
-                .map(StudioCommand::OpenLightbox),
+            StudioAction::OpenLightbox => {
+                if self.lightbox.is_some() {
+                    None
+                } else {
+                    self.selection_focus
+                        .or_else(|| self.selected_ids.iter().next().copied())
+                        .map(StudioCommand::OpenLightbox)
+                }
+            }
             StudioAction::CopySelectedPaths => Some(StudioCommand::CopySelectedPaths),
             StudioAction::FitToScreen
             | StudioAction::ActualPixels
@@ -830,7 +841,42 @@ impl StudioState {
                 }
             }
             StudioCommand::OpenLightbox(asset_id) => {
-                self.active_lightbox_asset = Some(asset_id);
+                self.lightbox = Some(LightboxState::open_for(asset_id, bridge));
+            }
+            StudioCommand::CloseLightbox => {
+                self.lightbox = None;
+            }
+            StudioCommand::LightboxStepGallery(delta) => {
+                let Some(current_id) = self.lightbox.as_ref().map(|lb| lb.asset_id) else {
+                    return;
+                };
+                if self.assets.is_empty() {
+                    return;
+                }
+                let cur_idx = self
+                    .assets
+                    .iter()
+                    .position(|a| a.asset_id == current_id)
+                    .unwrap_or(0);
+                let next_idx =
+                    (cur_idx as isize + delta).rem_euclid(self.assets.len() as isize) as usize;
+                let next_id = self.assets[next_idx].asset_id;
+                if let Some(lb) = self.lightbox.as_mut() {
+                    lb.switch_gallery_asset(next_id, bridge);
+                }
+                self.selected_ids.clear();
+                self.selected_ids.insert(next_id);
+                self.selection_anchor = Some(next_id);
+                self.selection_focus = Some(next_id);
+            }
+            StudioCommand::LightboxStepStack(delta) => {
+                if let Some(lb) = self.lightbox.as_mut()
+                    && let Some(next_id) = lb.step_stack(delta)
+                {
+                    self.selected_ids.clear();
+                    self.selected_ids.insert(next_id);
+                    self.selection_focus = Some(next_id);
+                }
             }
             StudioCommand::PushToast { message, level } => {
                 self.push_toast(message, level);
