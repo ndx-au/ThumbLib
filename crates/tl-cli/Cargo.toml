@@ -1,0 +1,18 @@
+[package]
+name = "tl-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "tl"
+path = "src/main.rs"
+
+[dependencies]
+clap.workspace = true
+tl-core.workspace = true

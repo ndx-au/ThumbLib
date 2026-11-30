@@ -1,0 +1,26 @@
+[package]
+name = "tl-gui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "thumblib"
+path = "src/main.rs"
+
+[dependencies]
+clap.workspace = true
+craft-keymap.workspace = true
+craft-platform.workspace = true
+craft-quit.workspace = true
+craft-settings.workspace = true
+craft-ui.workspace = true
+eframe.workspace = true
+egui.workspace = true
+egui_ltreeview.workspace = true
+tl-core.workspace = true
