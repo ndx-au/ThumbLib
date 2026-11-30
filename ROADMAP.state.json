@@ -4,7 +4,7 @@
   "default_branch": "main",
   "roadmap_path": "ROADMAP.md",
   "roadmap_sha256": "628b96aee3c02091dce53dd40bf739126a6dc4f5e1dbb829112f504acc9095a3",
-  "reconciled_at_utc": "2026-11-30T07:23:28Z",
+  "reconciled_at_utc": "2026-11-30T07:30:15Z",
   "fetch_complete": true,
   "anomalies": {
     "missing_mappings": [],
@@ -155,8 +155,8 @@
       "phase_id": "P01",
       "milestone_id": "M0",
       "title": "Core Engine, Dual-Redundant Storage, Import & Headless CLI (tl-core, tl-cli)",
-      "status": "in_progress",
-      "complete": false,
+      "status": "complete",
+      "complete": true,
       "required_slices": [
         "P01-S01",
         "P01-S02",
@@ -290,20 +290,23 @@
           "assigned_gates": [
             "Integrated P01 Phase-Exit Gate (independent reproduction of Gates 1-5 & M0 release criteria)"
           ],
-          "observed_state": "OPEN",
-          "state_reason": null,
-          "updated_at": "2026-11-30T07:23:12Z",
-          "comment_count": 3,
+          "observed_state": "CLOSED",
+          "state_reason": "COMPLETED",
+          "updated_at": "2026-11-30T07:30:12Z",
+          "comment_count": 4,
           "evidence_links": [
             "https://github.com/ndx-au/ThumbLib/issues/13#issuecomment-7271127790",
-            "https://github.com/ndx-au/ThumbLib/issues/13#issuecomment-7271673298"
+            "https://github.com/ndx-au/ThumbLib/issues/13#issuecomment-7271673298",
+            "https://github.com/ndx-au/ThumbLib/issues/13#issuecomment-7271803961"
           ],
           "blocking_evidence_links": [],
           "flags": []
         }
       ],
-      "earliest_eligible_slice": "P01-S06",
-      "phase_exit_evidence_links": []
+      "earliest_eligible_slice": null,
+      "phase_exit_evidence_links": [
+        "https://github.com/ndx-au/ThumbLib/issues/13#issuecomment-7271803961"
+      ]
     },
     {
       "phase_id": "P02",
