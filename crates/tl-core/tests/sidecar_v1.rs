@@ -1,9 +1,13 @@
 use std::fs;
 use std::path::Path;
+use std::str::FromStr;
 
+use chrono::{TimeZone, Utc};
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tl_core::domain::{
-    RelFilePath, RelFolderPath, RenditionFormat, TagNamespace, primary_rendition,
+    AssetId, NoteId, RelFilePath, RelFolderPath, RenditionFormat, RootId, StackId, TagNamespace,
+    primary_rendition,
 };
 use tl_core::sidecar::{MAX_JSON_DEPTH, MAX_SIDECAR_BYTES, Sidecar, SidecarError};
 
@@ -210,6 +214,88 @@ fn unknown_or_missing_versions_fail_closed() {
             Sidecar::decode(&serde_json::to_vec(&input).expect("missing version fixture")),
             Err(SidecarError::Json(_))
         ));
+    }
+}
+
+#[test]
+fn identifiers_reject_ulid_overflow_without_losing_valid_values() {
+    const OVERFLOW: &str = "80000000000000000000000000";
+    const MAX: &str = "7ZZZZZZZZZZZZZZZZZZZZZZZZZ";
+    fn check<T: FromStr + DeserializeOwned + ToString>() {
+        assert!(
+            OVERFLOW.parse::<T>().is_err(),
+            "overflowing ULID was accepted"
+        );
+        assert!(serde_json::from_value::<T>(json!(OVERFLOW)).is_err());
+        let maximum = MAX.parse::<T>().ok().expect("largest valid ULID");
+        assert_eq!(maximum.to_string(), MAX);
+        let lower = serde_json::from_value::<T>(json!(MAX.to_ascii_lowercase()))
+            .expect("case-insensitive ULID");
+        assert_eq!(lower.to_string(), MAX);
+    }
+    check::<AssetId>();
+    check::<StackId>();
+    check::<RootId>();
+    check::<NoteId>();
+    for (fixture, field) in [(ASSET, "asset_id"), (STACK, "stack_id")] {
+        let mut input = value(fixture);
+        input[field] = json!(OVERFLOW);
+        assert!(matches!(
+            Sidecar::decode(&serde_json::to_vec(&input).expect("invalid ID fixture")),
+            Err(SidecarError::Json(_))
+        ));
+    }
+}
+
+#[test]
+fn timestamps_stay_in_the_rfc3339_utc_range_on_read_and_write() {
+    let invalid = [
+        "+10000-12-31T23:59:59Z",
+        "9999-12-31T23:59:59-01:00",
+        "0000-01-01T00:00:00+01:00",
+    ];
+    for fixture in [ASSET, STACK] {
+        for field in ["/updated_at", "/agent_notes/0/created_at"] {
+            let mut input = value(fixture);
+            for timestamp in invalid {
+                *input.pointer_mut(field).expect("timestamp field") = json!(timestamp);
+                assert!(
+                    matches!(
+                        Sidecar::decode(&serde_json::to_vec(&input).expect("invalid date fixture")),
+                        Err(SidecarError::Json(_))
+                    ),
+                    "accepted {timestamp} in {field}"
+                );
+            }
+            *input.pointer_mut(field).expect("timestamp field") =
+                json!("2026-11-30T03:00:00+01:00");
+            let decoded = document(&serde_json::to_vec(&input).expect("offset date fixture"));
+            assert_eq!(
+                value(&decoded.encode().expect("canonical UTC"))
+                    .pointer(field)
+                    .and_then(Value::as_str),
+                Some("2026-11-30T02:00:00Z")
+            );
+        }
+    }
+    let expanded = Utc
+        .with_ymd_and_hms(10_000, 1, 1, 0, 0, 0)
+        .single()
+        .expect("representable in Chrono");
+    for fixture in [ASSET, STACK] {
+        let mut sidecar = document(fixture);
+        match &mut sidecar {
+            Sidecar::Asset(asset) => asset.updated_at = expanded,
+            Sidecar::Stack(stack) => stack.updated_at = expanded,
+        }
+        assert!(matches!(sidecar.encode(), Err(SidecarError::Json(_))));
+
+        let mut sidecar = document(fixture);
+        match &mut sidecar {
+            Sidecar::Asset(asset) => asset.agent_notes[0].created_at = expanded,
+            Sidecar::Stack(stack) => stack.agent_notes[0].created_at = expanded,
+        }
+        assert!(matches!(sidecar.encode(), Err(SidecarError::Json(_))));
     }
 }
 

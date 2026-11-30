@@ -51,3 +51,17 @@ that version to both the widget and ThumbLib. The headless smoke test
 checks the WGPU backend selection and the paint positions of two nested
 folder labels through the same egui context. It uses the fork's current
 ID API and clears the intentionally unsubmitted texture delta.
+
+## Config file publication
+
+`craft-settings` provides the same `DiskFiles::write` path for first-time
+`config.json` creation and replacement. Both stage and sync the JSON
+before renaming it into place through `craft-atomic`. This keeps the
+destination complete on filesystems where hard links are unavailable.
+
+ThumbLib writers coordinate through an exclusive advisory lock on
+`.config.json.lock` in the selected config directory. An initializer
+checks for the config again after acquiring the lock so it preserves a
+concurrent save. The empty lock file persists between writes to keep
+all writers locking the same file. Readers can open a published config
+without taking the lock.

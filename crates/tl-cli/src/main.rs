@@ -3,6 +3,8 @@
     deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::todo)
 )]
 
+use std::fmt::Display;
+use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -48,39 +50,53 @@ fn main() -> ExitCode {
     );
     let paths = match config_paths(args.config_dir) {
         Ok(paths) => paths,
-        Err(error) => {
-            if json {
-                eprintln!(
-                    "{}",
-                    serde_json::json!({"error": error.code(), "message": error.to_string()})
-                );
-            } else {
-                eprintln!("tl: {error}");
-            }
-            return ExitCode::FAILURE;
-        }
+        Err(error) => return report_error(json, error.code(), &error),
     };
-    if json {
+    let mut stdout = io::stdout().lock();
+    let written = if json {
         match serde_json::to_string(&paths) {
-            Ok(paths) => println!("{paths}"),
-            Err(error) => {
-                eprintln!(
-                    "{}",
-                    serde_json::json!({"error": "path_encoding", "message": error.to_string()})
-                );
-                return ExitCode::FAILURE;
-            }
+            Ok(paths) => writeln!(stdout, "{paths}"),
+            Err(error) => return report_error(json, "path_encoding", &error),
         }
     } else {
-        println!("Config directory {}", paths.config_dir.display());
-        println!("Config file {}", paths.config_file.display());
-        println!("Database {}", paths.database.display());
-        println!("Shadow backups {}", paths.shadow_dir.display());
-        println!("Daemon token {}", paths.daemon_token.display());
-        println!("Cache directory {}", paths.cache_dir.display());
-        println!("Preview cache {}", paths.preview_cache.display());
+        writeln!(
+            stdout,
+            concat!(
+                "Config directory {}\n",
+                "Config file {}\n",
+                "Database {}\n",
+                "Shadow backups {}\n",
+                "Daemon token {}\n",
+                "Cache directory {}\n",
+                "Preview cache {}"
+            ),
+            paths.config_dir.display(),
+            paths.config_file.display(),
+            paths.database.display(),
+            paths.shadow_dir.display(),
+            paths.daemon_token.display(),
+            paths.cache_dir.display(),
+            paths.preview_cache.display(),
+        )
+    };
+    match written.and_then(|()| stdout.flush()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => report_error(json, "output_io", &error),
     }
-    ExitCode::SUCCESS
+}
+
+fn report_error(json: bool, code: &str, error: &dyn Display) -> ExitCode {
+    let mut stderr = io::stderr().lock();
+    let _ = if json {
+        writeln!(
+            stderr,
+            "{}",
+            serde_json::json!({"error": code, "message": error.to_string()})
+        )
+    } else {
+        writeln!(stderr, "tl: {error}")
+    };
+    ExitCode::FAILURE
 }
 
 fn config_paths(config_dir: Option<PathBuf>) -> Result<AppPaths, ConfigError> {

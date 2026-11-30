@@ -1,4 +1,5 @@
 use std::fs;
+use std::io;
 use std::path::Path;
 use std::process::{Command, Output};
 
@@ -79,7 +80,9 @@ fn config_cli_uses_explicit_and_environment_overrides() {
             .expect("run CLI with env"),
     );
     assert_isolated_paths(&paths, &env_dir);
-    assert_eq!(fs::read_dir(&env_dir).expect("config files").count(), 1);
+    assert_eq!(fs::read_dir(&env_dir).expect("config files").count(), 2);
+    assert!(env_dir.join("config.json").is_file());
+    assert!(env_dir.join(".config.json.lock").is_file());
     assert_eq!(fs::read_dir(&sentinel).expect("sentinel files").count(), 0);
 
     assert_error(
@@ -149,6 +152,37 @@ fn config_cli_rejects_bad_files_without_fallback_or_replacement() {
         b"regular file"
     );
     assert_eq!(fs::read_dir(sentinel).expect("sentinel files").count(), 0);
+}
+
+#[test]
+fn config_cli_handles_closed_output_streams_without_panicking() {
+    let root = tempfile::tempdir().expect("temp config");
+    let sentinel = root.path().join("sentinel");
+    let chosen = root.path().join("config");
+    fs::create_dir(&sentinel).expect("sentinel directory");
+    let command = || {
+        let mut command = tl(&sentinel);
+        command
+            .arg("--config-dir")
+            .arg(&chosen)
+            .args(["config", "paths", "--json"]);
+        command
+    };
+
+    let (reader, writer) = io::pipe().expect("stdout pipe");
+    drop(reader);
+    assert_error(
+        command().stdout(writer).output().expect("run CLI"),
+        "output_io",
+    );
+
+    fs::write(chosen.join("config.json"), b"{").expect("malformed config");
+    let (reader, writer) = io::pipe().expect("stderr pipe");
+    drop(reader);
+    let output = command().stderr(writer).output().expect("run CLI");
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    assert_eq!(fs::read_dir(&sentinel).expect("sentinel files").count(), 0);
 }
 
 #[cfg(target_os = "linux")]

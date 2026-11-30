@@ -15,8 +15,10 @@ lineage and overrides. Individual asset documents can carry a shared
 `stack_id` for cross-folder stacks. The index phase will implement
 reconstruction and inheritance across those documents.
 
-IDs are serialized as ULID strings. BLAKE3 digests use 64 hexadecimal
-digits. Timestamps serialize as RFC 3339 UTC. The writer updates
+IDs are serialized as ULID strings. Values above the 128-bit ULID range
+are rejected. BLAKE3 digests use 64 hexadecimal digits. Timestamps
+serialize as RFC 3339 UTC. Parsing normalizes offsets to UTC and rejects
+values outside the four-digit year range after normalization. The writer updates
 `updated_at` on a successful save and returns the same value for index
 updates. Field values are JSON strings, numbers or booleans. Field
 definitions distinguish text, multiline text, single-select, date and URL

@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
-use craft_atomic::{NewFilePermissions, WriteOptions};
 use craft_settings::{DiskFiles, Settings, SettingsFiles};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -177,37 +177,29 @@ pub enum ThemePreference {
 
 impl AppConfig {
     /// Load trusted-version settings or atomically create defaults when the file is absent.
-    /// A concurrent creator wins and its settings are loaded.
+    /// If another ThumbLib writer creates the file first, load its settings.
     pub fn load_or_create(paths: &AppPaths) -> Result<Self, ConfigError> {
         let path = &paths.config_file;
         if let Some(config) = Self::load(path)? {
             return Ok(config);
         }
-        let config = Self::default();
-        let json = config.to_json(path)?;
-        DiskFiles
-            .create_dir(&paths.config_dir)
-            .map_err(|source| ConfigError::io(&paths.config_dir, source))?;
-        let result = WriteOptions::default()
-            .with_new_file_permissions(NewFilePermissions::Private)
-            .write_new(path, json.as_bytes());
-        match result {
-            Ok(()) => Ok(config),
-            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
-                Self::load(path)?.ok_or_else(|| ConfigError::io(path, err))
-            }
-            Err(err) => Err(ConfigError::io(path, err)),
+        let _lock = lock_config_writer(paths)?;
+        if let Some(config) = Self::load(path)? {
+            return Ok(config);
         }
+        let config = Self::default();
+        DiskFiles
+            .write(path, &config.to_json(path)?)
+            .map_err(|source| ConfigError::io(path, source))?;
+        Ok(config)
     }
 
     /// Persist the whole settings document atomically via the Craft disk backend.
     pub fn save(&self, paths: &AppPaths) -> Result<(), ConfigError> {
         let path = &paths.config_file;
-        regular_file_exists(path)?;
         let json = self.to_json(path)?;
-        DiskFiles
-            .create_dir(&paths.config_dir)
-            .map_err(|source| ConfigError::io(&paths.config_dir, source))?;
+        let _lock = lock_config_writer(paths)?;
+        regular_file_exists(path)?;
         DiskFiles
             .write(path, &json)
             .map_err(|source| ConfigError::io(path, source))
@@ -245,6 +237,40 @@ impl AppConfig {
             return Err(ConfigError::UnsupportedVersion(self.schema_version));
         }
         Ok(())
+    }
+}
+
+const CONFIG_LOCK_NAME: &str = ".config.json.lock";
+const CONFIG_LOCK_WAIT: Duration = Duration::from_secs(2);
+const CONFIG_LOCK_POLL: Duration = Duration::from_millis(10);
+
+fn lock_config_writer(paths: &AppPaths) -> Result<fs::File, ConfigError> {
+    DiskFiles
+        .create_dir(&paths.config_dir)
+        .map_err(|source| ConfigError::io(&paths.config_dir, source))?;
+    let path = paths.config_dir.join(CONFIG_LOCK_NAME);
+    regular_file_exists(&path)?;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    // Keep one lock file across writes. Unlinking it could let a second process
+    // lock a different inode while another writer still holds the original lock.
+    let lock = options
+        .open(&path)
+        .map_err(|source| ConfigError::io(&path, source))?;
+    let start = Instant::now();
+    loop {
+        match lock.try_lock() {
+            Ok(()) => return Ok(lock),
+            Err(fs::TryLockError::WouldBlock) if start.elapsed() < CONFIG_LOCK_WAIT => {
+                std::thread::sleep(CONFIG_LOCK_POLL);
+            }
+            Err(error) => return Err(ConfigError::io(&path, error.into())),
+        }
     }
 }
 
@@ -302,7 +328,8 @@ mod tests {
             AppConfig::load_or_create(&paths).expect("reload config"),
             config
         );
-        assert_eq!(fs::read_dir(temp.path()).expect("config files").count(), 1);
+        assert_eq!(fs::read_dir(temp.path()).expect("config files").count(), 2);
+        assert!(temp.path().join(CONFIG_LOCK_NAME).is_file());
 
         let mut paths = paths;
         paths.apply_cache_settings(&config);
@@ -328,7 +355,31 @@ mod tests {
             fs::read_dir(&paths.config_dir)
                 .expect("config files")
                 .count(),
-            1
+            2
+        );
+        assert!(paths.config_dir.join(CONFIG_LOCK_NAME).is_file());
+    }
+
+    #[test]
+    fn config_concurrent_initialize_and_save_preserve_the_explicit_settings() {
+        let temp = tempfile::tempdir().expect("temp config");
+        let paths = AppPaths::resolve(Some(temp.path().join("config"))).expect("paths");
+        let mut saved = AppConfig::default();
+        saved.ui.theme = ThemePreference::Dark;
+        let barrier = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            let initializer = scope.spawn(|| {
+                barrier.wait();
+                AppConfig::load_or_create(&paths).expect("initialize or read config")
+            });
+            barrier.wait();
+            saved.save(&paths).expect("save explicit preferences");
+            let loaded = initializer.join().expect("initializer result");
+            assert!(loaded == AppConfig::default() || loaded == saved);
+        });
+        assert_eq!(
+            AppConfig::load_or_create(&paths).expect("load config"),
+            saved
         );
     }
 

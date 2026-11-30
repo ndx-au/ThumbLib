@@ -19,9 +19,7 @@ pub(crate) use paths::is_portable_component;
 
 macro_rules! domain_id {
     ($name:ident) => {
-        #[derive(
-            Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
-        )]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
         #[serde(transparent)]
         pub struct $name(Ulid);
 
@@ -35,7 +33,22 @@ macro_rules! domain_id {
             type Err = ulid::DecodeError;
 
             fn from_str(text: &str) -> Result<Self, Self::Err> {
+                if text.len() != ulid::ULID_LEN {
+                    return Err(ulid::DecodeError::InvalidLength);
+                }
+                // The first base32 digit has only three bits in a 128-bit ULID.
+                if !matches!(text.as_bytes().first(), Some(b'0'..=b'7')) {
+                    return Err(ulid::DecodeError::InvalidChar);
+                }
                 Ulid::from_string(text).map(Self)
+            }
+        }
+
+        impl<'de> Deserialize<'de> for $name {
+            fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                String::deserialize(deserializer)?
+                    .parse()
+                    .map_err(serde::de::Error::custom)
             }
         }
 
@@ -101,6 +114,7 @@ pub struct LogicalAsset {
     pub order: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_asset_id: Option<AssetId>,
+    #[serde(with = "rfc3339_utc")]
     pub updated_at: DateTime<Utc>,
     #[serde(default)]
     pub tags: Tags,
@@ -116,6 +130,7 @@ pub struct Stack {
     pub stack_id: StackId,
     pub title: String,
     pub cover_asset_id: AssetId,
+    #[serde(with = "rfc3339_utc")]
     pub updated_at: DateTime<Utc>,
     #[serde(default)]
     pub tags: Tags,
@@ -206,6 +221,38 @@ pub type CustomFields = BTreeMap<String, CustomFieldValue>;
 pub struct AgentNote {
     pub id: NoteId,
     pub author: String,
+    #[serde(with = "rfc3339_utc")]
     pub created_at: DateTime<Utc>,
     pub body: String,
+}
+
+mod rfc3339_utc {
+    use chrono::{DateTime, Datelike, Utc};
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub(super) fn serialize<S: Serializer>(
+        timestamp: &DateTime<Utc>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        check_year(timestamp).map_err(serde::ser::Error::custom)?;
+        timestamp.serialize(serializer)
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<DateTime<Utc>, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        let timestamp = DateTime::parse_from_rfc3339(&text)
+            .map_err(serde::de::Error::custom)?
+            .to_utc();
+        check_year(&timestamp).map_err(serde::de::Error::custom)?;
+        Ok(timestamp)
+    }
+
+    fn check_year(timestamp: &DateTime<Utc>) -> Result<(), &'static str> {
+        if !(0..=9999).contains(&timestamp.year()) {
+            return Err("UTC timestamp year is outside the RFC 3339 range");
+        }
+        Ok(())
+    }
 }

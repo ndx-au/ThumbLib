@@ -4,7 +4,7 @@
   "default_branch": "main",
   "roadmap_path": "ROADMAP.md",
   "roadmap_sha256": "a047a48fa017bb9c6cfe0279607cda59ef00d2cb4406656fa004d1121d50f61a",
-  "reconciled_at_utc": "2026-11-30T03:42:01Z",
+  "reconciled_at_utc": "2026-11-30T03:59:23Z",
   "fetch_complete": true,
   "anomalies": {
     "missing_mappings": [],
@@ -57,10 +57,10 @@
           "assigned_gates": [
             "Exit Gate 3"
           ],
-          "observed_state": "CLOSED",
-          "state_reason": "COMPLETED",
-          "updated_at": "2026-11-30T02:16:53Z",
-          "comment_count": 1,
+          "observed_state": "OPEN",
+          "state_reason": "REOPENED",
+          "updated_at": "2026-11-30T03:56:25Z",
+          "comment_count": 3,
           "evidence_links": [
             "https://github.com/ndx-au/ThumbLib/issues/2#issuecomment-7266866438"
           ],
@@ -79,10 +79,10 @@
             "Exit Gate 2",
             "Exit Gate 4 (ADR-0002)"
           ],
-          "observed_state": "CLOSED",
-          "state_reason": "COMPLETED",
-          "updated_at": "2026-11-30T02:25:20Z",
-          "comment_count": 1,
+          "observed_state": "OPEN",
+          "state_reason": "REOPENED",
+          "updated_at": "2026-11-30T03:59:21Z",
+          "comment_count": 2,
           "evidence_links": [
             "https://github.com/ndx-au/ThumbLib/issues/3#issuecomment-7266990549"
           ],
@@ -105,7 +105,6 @@
           "updated_at": "2026-11-30T03:41:50Z",
           "comment_count": 2,
           "evidence_links": [
-            "https://github.com/ndx-au/ThumbLib/issues/4#issuecomment-7267149192",
             "https://github.com/ndx-au/ThumbLib/issues/4#issuecomment-7268117138"
           ],
           "blocking_evidence_links": [],
@@ -127,14 +126,14 @@
           ],
           "observed_state": "OPEN",
           "state_reason": null,
-          "updated_at": "2026-11-30T01:50:18Z",
-          "comment_count": 0,
+          "updated_at": "2026-11-30T03:58:27Z",
+          "comment_count": 2,
           "evidence_links": [],
           "blocking_evidence_links": [],
           "flags": []
         }
       ],
-      "earliest_eligible_slice": "P00-S05",
+      "earliest_eligible_slice": "P00-S02",
       "phase_exit_evidence_links": []
     },
     {
