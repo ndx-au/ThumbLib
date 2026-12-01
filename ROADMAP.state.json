@@ -3,8 +3,8 @@
   "repository": "ndx-au/ThumbLib",
   "default_branch": "main",
   "roadmap_path": "ROADMAP.md",
-  "roadmap_sha256": "7a115407260835b07be1a61c313865691308e726b288e6e1c7c7c412472dfb66",
-  "reconciled_at_utc": "2026-12-01T04:30:25Z",
+  "roadmap_sha256": "8c02a993370da0f89e8d42dc8221b9cbcd9e7614bd016873b3e05d0708c9be24",
+  "reconciled_at_utc": "2026-12-01T04:33:41Z",
   "fetch_complete": true,
   "anomalies": {
     "missing_mappings": [],
@@ -315,7 +315,7 @@
       "phase_id": "P02",
       "milestone_id": "M1",
       "title": "Desktop GUI MVP (tl-gui)",
-      "status": "in_progress",
+      "status": "partial",
       "complete": false,
       "required_slices": [
         "P02-S01",
@@ -498,8 +498,7 @@
           ]
         }
       ],
-      "phase_exit_evidence_links": [],
-      "earliest_eligible_slice": "P02-S06"
+      "phase_exit_evidence_links": []
     },
     {
       "phase_id": "P03",
@@ -798,11 +797,136 @@
       "phase_id": "P05",
       "milestone_id": "M3",
       "title": "Cross-Platform Qualification, Polish & Release Packaging",
-      "status": "unplanned",
+      "status": "in_progress",
       "complete": false,
-      "required_slices": [],
-      "slices": [],
-      "phase_exit_evidence_links": []
+      "required_slices": [
+        "P05-S01",
+        "P05-S02",
+        "P05-S03",
+        "P05-S04",
+        "P05-S05",
+        "P05-S06"
+      ],
+      "slices": [
+        {
+          "slice_id": "P05-S01",
+          "issue_number": 34,
+          "issue_url": "https://github.com/ndx-au/ThumbLib/issues/34",
+          "title": "[P05-S01] Implement YouTube safe-zone & downscale preview overlay (Y) in the full-screen lightbox",
+          "dependencies": [],
+          "assigned_gates": [
+            "Exit Gate 1 (YouTube overlay portion: safe-zone mask + sidebar/mobile downscale simulator)"
+          ],
+          "observed_state": "OPEN",
+          "state_reason": null,
+          "updated_at": "2026-12-01T04:32:08Z",
+          "comment_count": 0,
+          "evidence_links": [],
+          "blocking_evidence_links": [],
+          "flags": []
+        },
+        {
+          "slice_id": "P05-S02",
+          "issue_number": 32,
+          "issue_url": "https://github.com/ndx-au/ThumbLib/issues/32",
+          "title": "[P05-S02] Implement Preferences keybinding customization UI (craft-keymap conflict detection & persistence)",
+          "dependencies": [],
+          "assigned_gates": [
+            "Exit Gate 1 (keybinding UI + conflicting-chord known-bad control; Ctrl/Cmd platform defaults)"
+          ],
+          "observed_state": "OPEN",
+          "state_reason": null,
+          "updated_at": "2026-12-01T04:32:07Z",
+          "comment_count": 0,
+          "evidence_links": [],
+          "blocking_evidence_links": [],
+          "flags": []
+        },
+        {
+          "slice_id": "P05-S03",
+          "issue_number": 33,
+          "issue_url": "https://github.com/ndx-au/ThumbLib/issues/33",
+          "title": "[P05-S03] Expand CI to Linux/macOS/Windows matrix and harden conflict/recovery/parser fuzz-property suites",
+          "dependencies": [],
+          "assigned_gates": [
+            "Exit Gate 2 (3-OS GitHub-hosted CI matrix, conflict/recovery/parser fuzz-property suites & seeded invariant-violation control)"
+          ],
+          "observed_state": "OPEN",
+          "state_reason": null,
+          "updated_at": "2026-12-01T04:32:08Z",
+          "comment_count": 0,
+          "evidence_links": [],
+          "blocking_evidence_links": [],
+          "flags": []
+        },
+        {
+          "slice_id": "P05-S04",
+          "issue_number": 35,
+          "issue_url": "https://github.com/ndx-au/ThumbLib/issues/35",
+          "title": "[P05-S04] Verify cross-OS sidecar portability round-trip (Linux \u2194 macOS \u2194 Windows)",
+          "dependencies": [
+            "P05-S03"
+          ],
+          "assigned_gates": [
+            "Exit Gate 3 (cross-OS zip round-trip + backslash/absolute-path rejection control)"
+          ],
+          "observed_state": "OPEN",
+          "state_reason": null,
+          "updated_at": "2026-12-01T04:32:26Z",
+          "comment_count": 0,
+          "evidence_links": [],
+          "blocking_evidence_links": [],
+          "flags": []
+        },
+        {
+          "slice_id": "P05-S05",
+          "issue_number": 36,
+          "issue_url": "https://github.com/ndx-au/ThumbLib/issues/36",
+          "title": "[P05-S05] Build native Linux/macOS/Windows release packages, clean-machine smoke tests & finalize docs (ADR-0007)",
+          "dependencies": [
+            "P05-S01",
+            "P05-S02",
+            "P05-S03",
+            "P05-S04"
+          ],
+          "assigned_gates": [
+            "Exit Gate 4 (ADR-0007; Linux/macOS/Windows native packages + clean-machine smokes + final docs)",
+            "M3 external packaging qualifications"
+          ],
+          "observed_state": "OPEN",
+          "state_reason": null,
+          "updated_at": "2026-12-01T04:32:46Z",
+          "comment_count": 0,
+          "evidence_links": [],
+          "blocking_evidence_links": [],
+          "flags": []
+        },
+        {
+          "slice_id": "P05-S06",
+          "issue_number": 37,
+          "issue_url": "https://github.com/ndx-au/ThumbLib/issues/37",
+          "title": "[P05-S06] Run P05 integrated phase-exit verification and independent gate review",
+          "dependencies": [
+            "P05-S01",
+            "P05-S02",
+            "P05-S03",
+            "P05-S04",
+            "P05-S05"
+          ],
+          "assigned_gates": [
+            "Integrated P05 Phase-Exit Gate (independent reproduction of Gates 1-4 & M3 release criteria; record M1/P02 F01 caveat status)"
+          ],
+          "observed_state": "OPEN",
+          "state_reason": null,
+          "updated_at": "2026-12-01T04:33:38Z",
+          "comment_count": 0,
+          "evidence_links": [],
+          "blocking_evidence_links": [],
+          "flags": []
+        }
+      ],
+      "phase_exit_evidence_links": [],
+      "predecessor_caveat": "P00, P01, P03, and P04 are 100% PHASE_CLEAN (complete: true). P02 code slices (#14-#18) are closed and verified (0 actionable defects) + P02-S06 (#19) 10,000-asset automated benchmark passes; M1/P02 remains PARTIAL (#19, #20 open, phase-fix-P02.md F01) solely for external interactive Wayland/X11 desktop session qualification. P05 composed with this unmet M1 interactive qualification caveat recorded; do not invent fake P02/M1 completion."
     }
   ]
 }
