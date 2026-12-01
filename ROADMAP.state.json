@@ -4,7 +4,7 @@
   "default_branch": "main",
   "roadmap_path": "ROADMAP.md",
   "roadmap_sha256": "5ab638c9337d72fa3dc9b8c5a972d3e880e171b46d9a8a381f86f2b1452d3405",
-  "reconciled_at_utc": "2026-12-01T04:04:09Z",
+  "reconciled_at_utc": "2026-12-01T04:19:24Z",
   "fetch_complete": true,
   "anomalies": {
     "missing_mappings": [],
@@ -701,20 +701,19 @@
           "assigned_gates": [
             "Exit Gate 2 (all 12 /v1/* REST + SSE endpoints, CLI/GUI attachment + standalone fallback, < 500 ms live SSE sync, concurrent zero-SQLITE_BUSY stress test, daemon kill-and-restart reconnect control)"
           ],
-          "observed_state": "OPEN",
-          "state_reason": null,
-          "updated_at": "2026-12-01T04:03:08Z",
-          "comment_count": 2,
+          "observed_state": "CLOSED",
+          "state_reason": "COMPLETED",
+          "updated_at": "2026-12-01T04:18:31Z",
+          "comment_count": 3,
           "evidence_links": [
             "https://github.com/ndx-au/ThumbLib/issues/28#issuecomment-7282264728",
-            "https://github.com/ndx-au/ThumbLib/issues/28#issuecomment-7300328517"
+            "https://github.com/ndx-au/ThumbLib/issues/28#issuecomment-7300328517",
+            "https://github.com/ndx-au/ThumbLib/issues/28#issuecomment-7300597475"
           ],
           "blocking_evidence_links": [
             "https://github.com/ndx-au/ThumbLib/issues/28#issuecomment-7300328517"
           ],
-          "flags": [
-            "phase_fix_open"
-          ]
+          "flags": []
         },
         {
           "slice_id": "P04-S03",
@@ -728,19 +727,18 @@
           "assigned_gates": [
             "Exit Gate 3 (all 8 rmcp tools over stdio & Streamable HTTP, daemon proxy + WAL fallback, library_overview < 500 tokens, cached get_visual_preview, immediate register_generated_asset + out-of-root/traversal control, Craft gateway discovery)"
           ],
-          "observed_state": "OPEN",
-          "state_reason": null,
-          "updated_at": "2026-12-01T04:03:05Z",
-          "comment_count": 2,
+          "observed_state": "CLOSED",
+          "state_reason": "COMPLETED",
+          "updated_at": "2026-12-01T04:18:35Z",
+          "comment_count": 3,
           "evidence_links": [
-            "https://github.com/ndx-au/ThumbLib/issues/29#issuecomment-7300327539"
+            "https://github.com/ndx-au/ThumbLib/issues/29#issuecomment-7300327539",
+            "https://github.com/ndx-au/ThumbLib/issues/29#issuecomment-7300598763"
           ],
           "blocking_evidence_links": [
             "https://github.com/ndx-au/ThumbLib/issues/29#issuecomment-7300327539"
           ],
-          "flags": [
-            "phase_fix_open"
-          ]
+          "flags": []
         },
         {
           "slice_id": "P04-S04",
@@ -755,20 +753,19 @@
             "Exit Gate 4 (skills/thumblib/SKILL.md & end-to-end stdio + Streamable HTTP MCP client harness workflow)",
             "M2 external MCP client interoperability qualification"
           ],
-          "observed_state": "OPEN",
-          "state_reason": null,
-          "updated_at": "2026-12-01T04:03:01Z",
-          "comment_count": 2,
+          "observed_state": "CLOSED",
+          "state_reason": "COMPLETED",
+          "updated_at": "2026-12-01T04:18:39Z",
+          "comment_count": 3,
           "evidence_links": [
             "https://github.com/ndx-au/ThumbLib/issues/30#issuecomment-7299909689",
-            "https://github.com/ndx-au/ThumbLib/issues/30#issuecomment-7300326596"
+            "https://github.com/ndx-au/ThumbLib/issues/30#issuecomment-7300326596",
+            "https://github.com/ndx-au/ThumbLib/issues/30#issuecomment-7300600029"
           ],
           "blocking_evidence_links": [
             "https://github.com/ndx-au/ThumbLib/issues/30#issuecomment-7300326596"
           ],
-          "flags": [
-            "phase_fix_open"
-          ]
+          "flags": []
         },
         {
           "slice_id": "P04-S05",
@@ -786,11 +783,12 @@
           ],
           "observed_state": "OPEN",
           "state_reason": null,
-          "updated_at": "2026-12-01T04:03:10Z",
-          "comment_count": 2,
+          "updated_at": "2026-12-01T04:18:41Z",
+          "comment_count": 3,
           "evidence_links": [
             "https://github.com/ndx-au/ThumbLib/issues/31#issuecomment-7299911063",
-            "https://github.com/ndx-au/ThumbLib/issues/31#issuecomment-7300329411"
+            "https://github.com/ndx-au/ThumbLib/issues/31#issuecomment-7300329411",
+            "https://github.com/ndx-au/ThumbLib/issues/31#issuecomment-7300601274"
           ],
           "blocking_evidence_links": [
             "https://github.com/ndx-au/ThumbLib/issues/31#issuecomment-7299911063",
