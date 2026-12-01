@@ -29,7 +29,7 @@ use crate::bridge::{EngineBridge, ShadowFlushOutcome, StudioSnapshot, SyncStatus
 use crate::clipboard::{ClipboardPort, SystemClipboard, format_copied_paths};
 use crate::gallery::resolve_selected_primary_paths;
 use crate::inspector::{InspectorDrafts, InspectorSnapshot, build_inspector_snapshot};
-use crate::keymap::{StudioAction, StudioKeymap};
+use crate::keymap::{KeybindConflict, StudioAction, StudioKeymap};
 use crate::lightbox::LightboxState;
 use crate::platform::{FolderPicker, reveal_in_file_manager};
 use crate::preview::PreviewCache;
@@ -134,6 +134,15 @@ pub enum StudioCommand {
     LightboxStepGallery(isize),
     LightboxStepStack(isize),
     ToggleYoutubeOverlay,
+    /// Begin capturing the next key chord for Preferences → Keybindings.
+    StartKeybindCapture(StudioAction),
+    CancelKeybindCapture,
+    /// Apply a captured/canonical chord text to an action (`Policy::Refuse` conflict detection).
+    AssignKeybinding {
+        action: StudioAction,
+        chord: String,
+    },
+    ResetKeybindings,
     // RHS Inspector commands (P02-S05)
     InspectorSetPrimaryRendition {
         asset_id: AssetId,
@@ -276,6 +285,10 @@ pub struct StudioState {
     pub inspector_snapshot: InspectorSnapshot,
     pub inspector_drafts: InspectorDrafts,
     pub preferences_open: bool,
+    /// Action currently awaiting a chord capture in Preferences → Keybindings.
+    pub keybind_capture: Option<StudioAction>,
+    /// Last conflict message from a refused keybinding assignment (Gate 1 known-bad control).
+    pub keybind_conflict: Option<KeybindConflict>,
     pub sync_status: SyncStatus,
     pub error_banner: Option<String>,
     pub toasts: Vec<ToastItem>,
@@ -370,6 +383,8 @@ impl StudioState {
             inspector_snapshot: InspectorSnapshot::default(),
             inspector_drafts: InspectorDrafts::default(),
             preferences_open: false,
+            keybind_capture: None,
+            keybind_conflict: None,
             sync_status: if bridge.is_dirty() {
                 SyncStatus::Dirty
             } else {
@@ -378,7 +393,7 @@ impl StudioState {
             error_banner: None,
             toasts: Vec::new(),
             next_toast_id: 1,
-            keymap: StudioKeymap::new(platform),
+            keymap: StudioKeymap::with_overrides(platform, &bridge.config().keybindings),
             folder_picker: FolderPicker::new(),
             clipboard: Box::new(SystemClipboard::new()),
             previews: PreviewCache::with_disk_cache(
@@ -1198,6 +1213,32 @@ impl StudioState {
                     lb.toggle_youtube_overlay();
                 }
             }
+            StudioCommand::StartKeybindCapture(action) => {
+                self.keybind_capture = Some(action);
+                self.keybind_conflict = None;
+            }
+            StudioCommand::CancelKeybindCapture => {
+                self.keybind_capture = None;
+            }
+            StudioCommand::AssignKeybinding { action, chord } => {
+                match self.keymap.try_assign_chord(action, &chord) {
+                    Ok(()) => {
+                        self.keybind_conflict = None;
+                        self.keybind_capture = None;
+                        self.persist_keybindings(bridge);
+                    }
+                    Err(conflict) => {
+                        self.keybind_conflict = Some(conflict);
+                        // Keep capture armed so the user can try another chord.
+                    }
+                }
+            }
+            StudioCommand::ResetKeybindings => {
+                self.keymap.reset_to_defaults();
+                self.keybind_capture = None;
+                self.keybind_conflict = None;
+                self.persist_keybindings(bridge);
+            }
             StudioCommand::LightboxStepGallery(delta) => {
                 let Some(current_id) = self.lightbox.as_ref().map(|lb| lb.asset_id) else {
                     return;
@@ -1714,6 +1755,12 @@ impl StudioState {
     fn persist_preferences(&mut self, bridge: &mut EngineBridge) {
         if let Err(err) = bridge.save_ui_preferences(self.preferences.clone()) {
             self.set_error(format!("Failed to save preferences: {err}"));
+        }
+    }
+
+    fn persist_keybindings(&mut self, bridge: &mut EngineBridge) {
+        if let Err(err) = bridge.save_keybindings(self.keymap.overrides_for_config()) {
+            self.set_error(format!("Failed to save keybindings: {err}"));
         }
     }
 

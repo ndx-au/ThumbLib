@@ -30,7 +30,7 @@ pub use inspector::{
     InspectorDrafts, InspectorFieldState, InspectorSnapshot, build_inspector_snapshot,
     parse_and_validate_custom_field_input,
 };
-pub use keymap::{StudioAction, StudioKeymap};
+pub use keymap::{KeybindConflict, KeybindingRow, StudioAction, StudioKeymap};
 pub use lightbox::{
     LightboxCamera, LightboxState, MAX_LIGHTBOX_ZOOM, MIN_LIGHTBOX_ZOOM, PIXEL_GRID_ZOOM_THRESHOLD,
     YT_CANVAS_HEIGHT, YT_CANVAS_WIDTH, YT_MOBILE_VIEW_H, YT_MOBILE_VIEW_W, YT_SIDEBAR_VIEW_H,

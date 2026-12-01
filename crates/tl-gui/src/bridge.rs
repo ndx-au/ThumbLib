@@ -319,6 +319,18 @@ impl EngineBridge {
         Ok(())
     }
 
+    /// Persist craft-keymap chord overrides atomically without wiping unrelated Preferences.
+    pub fn save_keybindings(
+        &mut self,
+        keybindings: std::collections::BTreeMap<String, Vec<String>>,
+    ) -> Result<(), BridgeError> {
+        let mut latest = AppConfig::load_or_create(&self.paths)?;
+        latest.keybindings = keybindings;
+        latest.save(&self.paths)?;
+        self.config = latest;
+        Ok(())
+    }
+
     /// Persist full `AppConfig` atomically to `config.json`.
     pub fn save_config(&mut self, config: AppConfig) -> Result<(), BridgeError> {
         config.save(&self.paths)?;

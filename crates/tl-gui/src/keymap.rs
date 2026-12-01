@@ -1,8 +1,10 @@
 //! Core studio keybinding registry powered by `craft-keymap`.
 
+use std::collections::BTreeMap;
+
 use craft_keymap::{
-    Active, Binding, Chord, CommandDef, Key as CraftKey, Keymap, Lookup, Mods as CraftMods,
-    Platform, Scope, Scopes,
+    Active, AssignError, Binding, Chord, CommandDef, CommandRef, Key as CraftKey, Keymap, Lookup,
+    Mods as CraftMods, Overrides, Platform, Policy, Scope, Scopes,
 };
 use egui::{Event, Key as EguiKey, Modifiers};
 
@@ -22,6 +24,19 @@ pub enum StudioAction {
 }
 
 impl StudioAction {
+    pub const ALL: [Self; 10] = [
+        Self::ToggleInspector,
+        Self::SelectAll,
+        Self::Escape,
+        Self::OpenLightbox,
+        Self::FitToScreen,
+        Self::ActualPixels,
+        Self::NextStackVariant,
+        Self::PrevStackVariant,
+        Self::ToggleYoutubeOverlay,
+        Self::CopySelectedPaths,
+    ];
+
     pub const fn command_id(self) -> &'static str {
         match self {
             Self::ToggleInspector => "studio.toggle_inspector",
@@ -34,6 +49,21 @@ impl StudioAction {
             Self::PrevStackVariant => "lightbox.stack_prev",
             Self::ToggleYoutubeOverlay => "lightbox.youtube_overlay",
             Self::CopySelectedPaths => "gallery.copy_selected_paths",
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::ToggleInspector => "Toggle Inspector",
+            Self::SelectAll => "Select All",
+            Self::Escape => "Clear / Exit",
+            Self::OpenLightbox => "Open Lightbox",
+            Self::FitToScreen => "Fit to Screen",
+            Self::ActualPixels => "100% Actual Pixels",
+            Self::NextStackVariant => "Next Stack Variant",
+            Self::PrevStackVariant => "Previous Stack Variant",
+            Self::ToggleYoutubeOverlay => "YouTube Preview Overlay",
+            Self::CopySelectedPaths => "Copy Selected Paths",
         }
     }
 
@@ -54,6 +84,37 @@ impl StudioAction {
     }
 }
 
+/// One editable Preferences → Keybindings row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeybindingRow {
+    pub action: StudioAction,
+    pub label: String,
+    pub command_id: String,
+    pub chords: Vec<String>,
+}
+
+/// Conflict surfaced when assigning an already-bound chord under `Policy::Refuse`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeybindConflict {
+    pub chord: String,
+    pub holders: Vec<String>,
+}
+
+impl std::fmt::Display for KeybindConflict {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.holders.is_empty() {
+            write!(f, "Chord '{}' is already bound", self.chord)
+        } else {
+            write!(
+                f,
+                "Chord '{}' conflicts with: {}",
+                self.chord,
+                self.holders.join(", ")
+            )
+        }
+    }
+}
+
 /// Wrapper over `craft_keymap::Keymap` holding ThumbLib's core desktop bindings.
 pub struct StudioKeymap {
     platform: Platform,
@@ -63,58 +124,63 @@ pub struct StudioKeymap {
 impl StudioKeymap {
     /// Build the default ThumbLib studio keymap for `platform`.
     pub fn new(platform: Platform) -> Self {
+        Self::with_overrides(platform, &BTreeMap::new())
+    }
+
+    /// Build the keymap and apply persisted chord overrides from `config.json`.
+    pub fn with_overrides(platform: Platform, stored: &BTreeMap<String, Vec<String>>) -> Self {
         let mut catalog = Vec::new();
         let bind = |text: &str| Binding::parse(text).ok();
 
         let entries: &[(&str, &str, &[&str])] = &[
             (
                 StudioAction::ToggleInspector.command_id(),
-                "Toggle Inspector",
+                StudioAction::ToggleInspector.label(),
                 &["I"],
             ),
             (
                 StudioAction::SelectAll.command_id(),
-                "Select All",
+                StudioAction::SelectAll.label(),
                 &["Cmd+A"],
             ),
             (
                 StudioAction::Escape.command_id(),
-                "Clear / Exit",
+                StudioAction::Escape.label(),
                 &["Escape"],
             ),
             (
                 StudioAction::OpenLightbox.command_id(),
-                "Open Lightbox",
+                StudioAction::OpenLightbox.label(),
                 &["Space", "Enter"],
             ),
             (
                 StudioAction::FitToScreen.command_id(),
-                "Fit to Screen",
+                StudioAction::FitToScreen.label(),
                 &["0", "F"],
             ),
             (
                 StudioAction::ActualPixels.command_id(),
-                "100% Actual Pixels",
+                StudioAction::ActualPixels.label(),
                 &["1"],
             ),
             (
                 StudioAction::NextStackVariant.command_id(),
-                "Next Stack Variant",
+                StudioAction::NextStackVariant.label(),
                 &["Tab", "]"],
             ),
             (
                 StudioAction::PrevStackVariant.command_id(),
-                "Previous Stack Variant",
+                StudioAction::PrevStackVariant.label(),
                 &["["],
             ),
             (
                 StudioAction::ToggleYoutubeOverlay.command_id(),
-                "YouTube Preview Overlay",
+                StudioAction::ToggleYoutubeOverlay.label(),
                 &["Y"],
             ),
             (
                 StudioAction::CopySelectedPaths.command_id(),
-                "Copy Selected Paths",
+                StudioAction::CopySelectedPaths.label(),
                 &["Cmd+Shift+C"],
             ),
         ];
@@ -129,7 +195,14 @@ impl StudioKeymap {
             catalog.push(def);
         }
 
-        let keymap = Keymap::new(catalog, Scopes::new(), platform);
+        let mut overrides = Overrides::new();
+        for (command_id, texts) in stored {
+            if StudioAction::from_command_id(command_id).is_some() {
+                let _ = overrides.insert(command_id.clone(), texts.clone());
+            }
+        }
+
+        let keymap = Keymap::new(catalog, Scopes::new(), platform).with_overrides(overrides);
         Self { platform, keymap }
     }
 
@@ -139,6 +212,85 @@ impl StudioKeymap {
 
     pub fn inner(&self) -> &Keymap {
         &self.keymap
+    }
+
+    pub fn inner_mut(&mut self) -> &mut Keymap {
+        &mut self.keymap
+    }
+
+    /// Rows for Preferences → Keybindings.
+    pub fn editable_rows(&self) -> Vec<KeybindingRow> {
+        StudioAction::ALL
+            .into_iter()
+            .map(|action| {
+                let cmd = CommandRef::new(action.command_id());
+                let chords = self
+                    .keymap
+                    .bindings(&cmd)
+                    .into_iter()
+                    .map(|b| b.trigger.display(self.platform))
+                    .collect();
+                KeybindingRow {
+                    action,
+                    label: action.label().to_owned(),
+                    command_id: action.command_id().to_owned(),
+                    chords,
+                }
+            })
+            .collect()
+    }
+
+    /// Replace the bindings for `action` with a single chord, refusing conflicts.
+    pub fn try_assign_chord(
+        &mut self,
+        action: StudioAction,
+        chord_text: &str,
+    ) -> Result<(), KeybindConflict> {
+        let binding = Binding::parse(chord_text).map_err(|_| KeybindConflict {
+            chord: chord_text.to_owned(),
+            holders: vec!["(unparseable chord)".to_owned()],
+        })?;
+        let display = binding.trigger.display(self.platform);
+        let cmd = CommandRef::new(action.command_id());
+        match self
+            .keymap
+            .set_bindings(&cmd, vec![binding], Policy::Refuse)
+        {
+            Ok(_) => Ok(()),
+            Err(AssignError::Taken(holders)) => {
+                let names = holders
+                    .into_iter()
+                    .filter_map(|h| {
+                        let key = h.command.key();
+                        StudioAction::from_command_id(&key)
+                            .map(|a| a.label().to_owned())
+                            .or(Some(key))
+                    })
+                    .collect();
+                Err(KeybindConflict {
+                    chord: display,
+                    holders: names,
+                })
+            }
+            Err(other) => Err(KeybindConflict {
+                chord: display,
+                holders: vec![other.to_string()],
+            }),
+        }
+    }
+
+    /// Restore shipped defaults without touching unrelated Preferences fields.
+    pub fn reset_to_defaults(&mut self) {
+        self.keymap.set_overrides(Overrides::new());
+    }
+
+    /// Serialize current overrides for atomic `config.json` persistence.
+    pub fn overrides_for_config(&self) -> BTreeMap<String, Vec<String>> {
+        let mut out = BTreeMap::new();
+        for (key, texts) in self.keymap.overrides().iter() {
+            out.insert(key.to_owned(), texts.to_vec());
+        }
+        out
     }
 
     /// Resolve a single `egui` key press to a [`StudioAction`], respecting `typing` focus.
@@ -163,6 +315,14 @@ impl StudioKeymap {
             Lookup::None => None,
             _ => None,
         }
+    }
+
+    /// Build a canonical chord text from an egui key event for capture UI.
+    pub fn chord_text_from_egui(&self, key: EguiKey, mods: &Modifiers) -> Option<String> {
+        let craft_key = CraftKey::from_egui(key)?;
+        let craft_mods = CraftMods::from_egui(mods, self.platform);
+        let chord = Chord::new(craft_mods, craft_key);
+        Some(chord.to_string())
     }
 
     /// Collect all triggered [`StudioAction`]s from the current `egui` frame's input events.

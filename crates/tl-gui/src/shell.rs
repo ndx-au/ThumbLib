@@ -76,10 +76,13 @@ impl StudioShell {
         }
 
         // Collect keyboard actions via craft-keymap, respecting active text input focus.
-        let typing = ctx.egui_wants_keyboard_input();
-        for action in state.keymap.collect_frame_actions(&ctx, typing) {
-            if let Some(cmd) = state.command_for_action(action) {
-                commands.push(cmd);
+        // Skip while Preferences keybind capture is armed so the chord is assigned, not dispatched.
+        if state.keybind_capture.is_none() {
+            let typing = ctx.egui_wants_keyboard_input();
+            for action in state.keymap.collect_frame_actions(&ctx, typing) {
+                if let Some(cmd) = state.command_for_action(action) {
+                    commands.push(cmd);
+                }
             }
         }
 
@@ -92,6 +95,7 @@ impl StudioShell {
         Self::show_right_inspector(ui, state, &mut commands);
         Self::show_center_slot(ui, state, &mut commands);
         Self::show_preferences_window(&ctx, state, &mut commands);
+        Self::capture_keybind_if_armed(&ctx, state, &mut commands);
         Self::show_conflict_modal(&ctx, state, &mut commands);
         Self::show_missing_editor_dialog(&ctx, state, &mut commands);
         crate::ops_ui::show_quick_op_modal(&ctx, state, &mut commands);
@@ -275,6 +279,42 @@ impl StudioShell {
         });
     }
 
+    /// While Preferences → Keybindings capture is armed, convert the next key press into an assign
+    /// command (Escape cancels). Skips dispatch of normal studio actions for that press.
+    fn capture_keybind_if_armed(
+        ctx: &egui::Context,
+        state: &StudioState,
+        commands: &mut Vec<StudioCommand>,
+    ) {
+        let Some(action) = state.keybind_capture else {
+            return;
+        };
+        let captured = ctx.input(|input| {
+            for event in &input.events {
+                if let egui::Event::Key {
+                    key,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } = event
+                {
+                    if *key == Key::Escape {
+                        return Some(Err(()));
+                    }
+                    if let Some(chord) = state.keymap.chord_text_from_egui(*key, modifiers) {
+                        return Some(Ok(chord));
+                    }
+                }
+            }
+            None
+        });
+        match captured {
+            Some(Ok(chord)) => commands.push(StudioCommand::AssignKeybinding { action, chord }),
+            Some(Err(())) => commands.push(StudioCommand::CancelKeybindCapture),
+            None => {}
+        }
+    }
+
     fn show_preferences_window(
         ctx: &egui::Context,
         state: &mut StudioState,
@@ -359,6 +399,58 @@ impl StudioShell {
                         .changed()
                     {
                         commands.push(StudioCommand::SetYoutubeMaxBytes(max_kb * 1_000));
+                    }
+                });
+
+                ui.separator();
+                ui.heading("Keybindings");
+                ui.small(format!(
+                    "Platform defaults use {} as the primary modifier.",
+                    match state.keymap.platform() {
+                        craft_keymap::Platform::Mac => "Cmd",
+                        _ => "Ctrl",
+                    }
+                ));
+                if let Some(action) = state.keybind_capture {
+                    ui.colored_label(
+                        egui::Color32::from_rgb(255, 210, 120),
+                        format!("Press a new chord for '{}' (Esc cancels)…", action.label()),
+                    );
+                }
+                if let Some(conflict) = &state.keybind_conflict {
+                    ui.colored_label(
+                        egui::Color32::from_rgb(248, 140, 140),
+                        format!("Conflict: {conflict}"),
+                    );
+                }
+                egui::Grid::new("tl_pref_keybindings")
+                    .num_columns(3)
+                    .spacing([12.0, 6.0])
+                    .show(ui, |ui| {
+                        ui.label(RichText::new("Action").strong());
+                        ui.label(RichText::new("Current").strong());
+                        ui.label("");
+                        ui.end_row();
+                        for row in state.keymap.editable_rows() {
+                            ui.label(&row.label);
+                            let chords = if row.chords.is_empty() {
+                                "(none)".to_owned()
+                            } else {
+                                row.chords.join(", ")
+                            };
+                            ui.label(chords);
+                            if ui.button("Edit").clicked() {
+                                commands.push(StudioCommand::StartKeybindCapture(row.action));
+                            }
+                            ui.end_row();
+                        }
+                    });
+                ui.horizontal(|ui| {
+                    if ui.button("Reset Keybindings to Defaults").clicked() {
+                        commands.push(StudioCommand::ResetKeybindings);
+                    }
+                    if state.keybind_capture.is_some() && ui.button("Cancel Capture").clicked() {
+                        commands.push(StudioCommand::CancelKeybindCapture);
                     }
                 });
 
