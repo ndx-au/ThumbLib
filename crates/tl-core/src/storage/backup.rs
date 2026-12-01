@@ -2,7 +2,7 @@
 //! database integrity verification, shadow restore, and sidecar rebuild.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{self, File};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -714,7 +714,7 @@ fn sync_file(path: &Path) -> Result<(), StorageError> {
 
 #[cfg(unix)]
 fn sync_dir(dir: &Path) {
-    if let Ok(file) = File::open(dir) {
+    if let Ok(file) = fs::File::open(dir) {
         let _ = file.sync_all();
     }
 }
