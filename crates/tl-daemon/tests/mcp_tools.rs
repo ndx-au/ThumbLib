@@ -6,16 +6,15 @@ use std::time::{Duration, Instant};
 
 use image::{Rgb, RgbImage};
 use rmcp::model::{CallToolRequestParams, ClientConfig};
-use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
-use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
+use rmcp::transport::StreamableHttpClientTransport;
+use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
 use rmcp::{ClientHandler, ServiceExt};
 use serde_json::{Value, json};
 use tl_core::config::{AppConfig, AppPaths};
 use tl_core::domain::{CustomFieldDef, CustomFieldType, TagNamespace};
 use tl_core::storage::LibraryDb;
 use tl_daemon::{
-    AssetMutationRequest, CreateStackRequest, DaemonClient, ImportRequest, McpBackend,
-    NoteAddition, OpsRequest, TagPatch, ThumbLibMcpServer, estimate_tokens, start_daemon,
+    DaemonClient, ImportRequest, McpBackend, ThumbLibMcpServer, estimate_tokens, start_daemon,
 };
 
 fn write_png(path: &std::path::Path, w: u32, h: u32, color: [u8; 3]) {
@@ -113,24 +112,15 @@ const EXPECTED_TOOLS: &[&str] = &[
     "transform_image",
 ];
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn mcp_all_eight_tools_stdio_wal_and_http_daemon_proxy() {
-    let tmp = tempfile::tempdir_in("/var/tmp").expect("tempdir");
-    let cfg = tmp.path().join("cfg");
-    let root = tmp.path().join("lib");
-    let paths = seed_reference_library(&cfg, &root);
-
-    // ---- WAL fallback backend (daemon stopped) ----
-    let backend = McpBackend::discover_or_local(paths.clone()).expect("backend");
-    assert_eq!(backend.mode_label(), "sqlite_wal");
-
-    let (server_transport, client_transport) = tokio::io::duplex(64 * 1024);
-    let server = ThumbLibMcpServer::new(backend.clone());
-    let server_task = tokio::spawn(async move {
-        let running = server.serve(server_transport).await.expect("serve");
-        let _ = running.waiting().await;
-    });
-    let client = TestClient.serve(client_transport).await.expect("client");
+/// Exercise all 8 MCP tools (plus out-of-root / traversal known-bad controls) against an
+/// already-connected `rmcp` client — used for both duplex-stdio and Streamable HTTP.
+async fn exercise_all_eight_tools(
+    client: &rmcp::service::RunningService<rmcp::RoleClient, TestClient>,
+    root: &Path,
+    tmp: &Path,
+    generated_name: &str,
+    stack_title: &str,
+) -> String {
     let tools = client.list_all_tools().await.expect("list tools");
     let names: Vec<_> = tools.iter().map(|t| t.name.to_string()).collect();
     assert_eq!(names.len(), 8, "names={names:?}");
@@ -138,7 +128,7 @@ async fn mcp_all_eight_tools_stdio_wal_and_http_daemon_proxy() {
         assert!(names.iter().any(|n| n == *expected), "missing {expected}");
     }
 
-    let overview = call_tool(&client, "library_overview", json!({})).await;
+    let overview = call_tool(client, "library_overview", json!({})).await;
     let tokens = overview["_meta"]["token_estimate"]
         .as_u64()
         .unwrap_or_else(|| estimate_tokens(&overview) as u64);
@@ -148,17 +138,22 @@ async fn mcp_all_eight_tools_stdio_wal_and_http_daemon_proxy() {
     );
 
     let search = call_tool(
-        &client,
+        client,
         "search_assets",
-        json!({ "state": "wip", "limit": 10 }),
+        json!({ "text": "hero", "limit": 10 }),
     )
     .await;
-    let assets = search["assets"].as_array().expect("assets");
-    assert!(!assets.is_empty());
+    let assets = search["assets"]
+        .as_array()
+        .unwrap_or_else(|| panic!("search missing assets array: {search}"));
+    assert!(
+        !assets.is_empty(),
+        "search_assets returned no hits for hero ({generated_name}): {search}"
+    );
     let hero_id = assets[0]["asset_id"].as_str().unwrap().to_owned();
 
     let preview = call_tool(
-        &client,
+        client,
         "get_visual_preview",
         json!({ "asset_id": hero_id, "tier": "grid", "include_bytes": true }),
     )
@@ -171,7 +166,7 @@ async fn mcp_all_eight_tools_stdio_wal_and_http_daemon_proxy() {
     assert!(preview_bytes < raw_size);
 
     // Known-bad out-of-root
-    let outside = tmp.path().join("outside.png");
+    let outside = tmp.join("outside.png");
     write_png(&outside, 64, 64, [1, 2, 3]);
     let bad = client
         .call_tool(
@@ -199,11 +194,11 @@ async fn mcp_all_eight_tools_stdio_wal_and_http_daemon_proxy() {
     assert!(trav.is_err() || trav.as_ref().ok().and_then(|r| r.is_error).unwrap_or(false));
 
     // Immediate register
-    let generated = root.join("generated_v1.png");
+    let generated = root.join(generated_name);
     write_large_png(&generated);
     let t0 = Instant::now();
     let reg = call_tool(
-        &client,
+        client,
         "register_generated_asset",
         json!({
             "path": generated.display().to_string(),
@@ -220,29 +215,64 @@ async fn mcp_all_eight_tools_stdio_wal_and_http_daemon_proxy() {
     assert!(PathBuf::from(reg["sidecar_path"].as_str().unwrap()).exists());
 
     let _bundle = call_tool(
-        &client,
+        client,
         "get_asset_bundle",
-        json!({ "asset_ids": [gen_id] }),
+        json!({ "asset_ids": [gen_id.clone()] }),
     )
     .await;
 
+    // Prefer stacking with an unstacked partner (hero may already be stacked from a prior pass).
+    let alt_search = call_tool(
+        client,
+        "search_assets",
+        json!({ "text": "alt", "limit": 5 }),
+    )
+    .await;
+    let alt_id = alt_search["assets"][0]["asset_id"]
+        .as_str()
+        .unwrap_or(&hero_id)
+        .to_owned();
+    let bundle = call_tool(
+        client,
+        "get_asset_bundle",
+        json!({ "asset_ids": [hero_id.clone(), alt_id.clone(), gen_id.clone()] }),
+    )
+    .await;
+    let pick_unstacked = |id: &str| -> bool {
+        bundle["assets"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|a| a["asset_id"] == id)
+            .and_then(|a| a.get("stack_id"))
+            .map(|s| s.is_null())
+            .unwrap_or(true)
+    };
+    let partner = if pick_unstacked(&hero_id) {
+        hero_id.clone()
+    } else if pick_unstacked(&alt_id) {
+        alt_id
+    } else {
+        hero_id.clone()
+    };
+
     let _stack = call_tool(
-        &client,
+        client,
         "manage_stack",
         json!({
             "create": {
-                "asset_ids": [hero_id.clone(), gen_id.clone()],
-                "title": "AB",
-                "cover_asset_id": hero_id.clone(),
+                "asset_ids": [partner.clone(), gen_id.clone()],
+                "title": stack_title,
+                "cover_asset_id": partner.clone(),
                 "variant_labels": { gen_id.clone(): "v1" },
-                "parent_links": { gen_id.clone(): hero_id.clone() }
+                "parent_links": { gen_id.clone(): partner.clone() }
             }
         }),
     )
     .await;
 
     let _mut = call_tool(
-        &client,
+        client,
         "mutate_metadata",
         json!({
             "asset_ids": [gen_id.clone()],
@@ -255,7 +285,7 @@ async fn mcp_all_eight_tools_stdio_wal_and_http_daemon_proxy() {
     .await;
 
     let converted = call_tool(
-        &client,
+        client,
         "transform_image",
         json!({
             "operation": "convert",
@@ -270,11 +300,33 @@ async fn mcp_all_eight_tools_stdio_wal_and_http_daemon_proxy() {
         converted.get("output_path").is_some() || converted.get("result_asset_id").is_some(),
         "{converted}"
     );
+    gen_id
+}
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mcp_all_eight_tools_stdio_wal_and_http_daemon_proxy() {
+    let tmp = tempfile::tempdir_in("/var/tmp").expect("tempdir");
+    let cfg = tmp.path().join("cfg");
+    let root = tmp.path().join("lib");
+    let paths = seed_reference_library(&cfg, &root);
+
+    // ---- WAL fallback backend (daemon stopped) via duplex-stdio ----
+    let backend = McpBackend::discover_or_local(paths.clone()).expect("backend");
+    assert_eq!(backend.mode_label(), "sqlite_wal");
+
+    let (server_transport, client_transport) = tokio::io::duplex(64 * 1024);
+    let server = ThumbLibMcpServer::new(backend.clone());
+    let server_task = tokio::spawn(async move {
+        let running = server.serve(server_transport).await.expect("serve");
+        let _ = running.waiting().await;
+    });
+    let client = TestClient.serve(client_transport).await.expect("client");
+    let _ =
+        exercise_all_eight_tools(&client, &root, tmp.path(), "generated_v1.png", "AB-stdio").await;
     client.cancel().await.ok();
     server_task.abort();
 
-    // ---- Daemon proxy + Streamable HTTP /mcp + concurrency ----
+    // ---- Daemon proxy + authenticated Streamable HTTP /mcp tool suite ----
     let config = AppConfig::load_or_create(&paths).expect("config");
     let handle = start_daemon(paths.clone(), config, Some("127.0.0.1:0"))
         .await
@@ -318,7 +370,7 @@ async fn mcp_all_eight_tools_stdio_wal_and_http_daemon_proxy() {
         j.await.expect("join");
     }
 
-    // Standalone Streamable HTTP MCP service (authenticated route on daemon already nested).
+    // Auth known-bad controls against daemon-hosted Streamable HTTP MCP.
     let mcp_url = format!("http://{}/mcp", handle.bind_addr());
     let missing = ureq::post(&mcp_url).send_empty();
     assert!(
@@ -333,48 +385,22 @@ async fn mcp_all_eight_tools_stdio_wal_and_http_daemon_proxy() {
         "wrong token must 401, got {wrong:?}"
     );
 
-    // Also spin an isolated Streamable HTTP server for protocol smoke.
-    let service: StreamableHttpService<ThumbLibMcpServer, LocalSessionManager> =
-        StreamableHttpService::new(
-            {
-                let backend = McpBackend::Coordinator(handle.coordinator().clone());
-                move || Ok(ThumbLibMcpServer::new(backend.clone()))
-            },
-            Default::default(),
-            StreamableHttpServerConfig::default(),
-        );
-    let router = axum::Router::new().nest_service("/mcp", service);
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+    // Authenticated Streamable HTTP client: all 8 tools over real HTTP transport.
+    let mut http_cfg = StreamableHttpClientTransportConfig::with_uri(mcp_url.clone());
+    http_cfg.auth_header = Some(handle.token().to_owned());
+    let transport = StreamableHttpClientTransport::from_config(http_cfg);
+    let http_client = TestClient
+        .serve(transport)
         .await
-        .expect("bind");
-    let addr = listener.local_addr().unwrap();
-    let http_task = tokio::spawn(async move {
-        let _ = axum::serve(listener, router).await;
-    });
-    // Direct coordinator path still works while HTTP server is up.
-    let _ = AssetMutationRequest::default();
-    let _ = CreateStackRequest {
-        asset_ids: vec![],
-        ..Default::default()
-    };
-    let _ = NoteAddition {
-        author: "x".into(),
-        body: "y".into(),
-    };
-    let _ = TagPatch {
-        namespace: TagNamespace::User,
-        value: "z".into(),
-    };
-    let _ = OpsRequest::Convert {
-        target: hero_id,
-        format: "webp".into(),
-        quality: 80,
-        strip_metadata: true,
-        max_kb: Some(2000),
-        output_mode: Some("sibling".into()),
-        no_trash: false,
-    };
-    assert!(addr.port() > 0);
-    http_task.abort();
+        .expect("streamable http mcp client");
+    let _ = exercise_all_eight_tools(
+        &http_client,
+        &root,
+        tmp.path(),
+        "generated_http_v1.png",
+        "AB-http",
+    )
+    .await;
+    http_client.cancel().await.ok();
     handle.shutdown().await.expect("shutdown");
 }

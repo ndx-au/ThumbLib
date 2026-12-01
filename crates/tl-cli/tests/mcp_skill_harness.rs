@@ -8,7 +8,9 @@ use std::time::Duration;
 
 use image::{Rgb, RgbImage};
 use rmcp::model::{CallToolRequestParams, ClientConfig};
+use rmcp::transport::StreamableHttpClientTransport;
 use rmcp::transport::TokioChildProcess;
+use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
 use rmcp::{ClientHandler, ServiceExt};
 use serde_json::{Value, json};
 use tl_core::config::{AppConfig, AppPaths};
@@ -350,7 +352,7 @@ async fn skill_workflow_over_stdio_wal_and_daemon_http() {
         "wrong token => 401, got {wrong:?}"
     );
 
-    // stdio client while daemon running (proxy mode)
+    // stdio client while daemon running (proxy mode) — smoke overview only.
     let mut cmd2 = Command::new(tl_bin);
     cmd2.arg("--config-dir")
         .arg(&cfg)
@@ -364,8 +366,9 @@ async fn skill_workflow_over_stdio_wal_and_daemon_http() {
         .expect("proxy stdio client");
     let overview = call_tool(&client2, "library_overview", json!({})).await;
     assert!(estimate_tokens(&overview) < 500);
+    client2.cancel().await.ok();
 
-    // SSE live events while mutating through MCP
+    // SSE live events while mutating through authenticated Streamable HTTP MCP.
     let sse = tl_daemon::SseSubscriber::start(paths.clone());
     let mut connected = false;
     let deadline = std::time::Instant::now() + Duration::from_secs(3);
@@ -379,7 +382,17 @@ async fn skill_workflow_over_stdio_wal_and_daemon_http() {
     }
     assert!(connected, "SSE must connect to daemon");
 
-    let export = run_skill_workflow(&client2, &root, "skill_generated_http.png").await;
+    // Full 7-step companion skill workflow over Streamable HTTP (daemon `/mcp`).
+    let mut http_cfg = StreamableHttpClientTransportConfig::with_uri(mcp_url);
+    http_cfg.auth_header = Some(handle.token().to_owned());
+    let http_transport = StreamableHttpClientTransport::from_config(http_cfg);
+    let http_client = HarnessClient
+        .serve(http_transport)
+        .await
+        .expect("streamable http mcp client");
+    let tools_http = http_client.list_all_tools().await.expect("http tools");
+    assert_eq!(tools_http.len(), 8);
+    let export = run_skill_workflow(&http_client, &root, "skill_generated_http.png").await;
     assert!(export.exists());
 
     // Observe at least one SSE notification after workflow mutations
@@ -393,8 +406,11 @@ async fn skill_workflow_over_stdio_wal_and_daemon_http() {
             break;
         }
     }
-    assert!(saw_event, "expected SSE event from MCP mutations");
+    assert!(
+        saw_event,
+        "expected SSE event from Streamable HTTP MCP mutations"
+    );
 
-    client2.cancel().await.ok();
+    http_client.cancel().await.ok();
     handle.shutdown().await.expect("shutdown");
 }
