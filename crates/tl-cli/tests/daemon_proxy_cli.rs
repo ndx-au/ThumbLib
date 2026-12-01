@@ -2,6 +2,7 @@ use std::fs;
 use std::process::Command;
 
 use serde_json::Value;
+use tl_core::test_support::disk_tempdir;
 
 fn tl_bin() -> &'static str {
     env!("CARGO_BIN_EXE_tl")
@@ -21,7 +22,7 @@ fn write_tiny_png(path: &std::path::Path) {
 
 #[test]
 fn cli_proxies_through_running_daemon_and_matches_standalone_fallback() {
-    let tmp = tempfile::tempdir_in("/var/tmp").expect("tempdir in /var/tmp");
+    let tmp = disk_tempdir().expect("disk tempdir");
     let cfg = tmp.path().join("cfg");
     let root = tmp.path().join("root");
     fs::create_dir_all(&root).expect("mkdir");

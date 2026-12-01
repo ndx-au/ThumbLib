@@ -298,7 +298,7 @@ mod tests {
 
     #[test]
     fn folder_picker_override_returns_selected_root_deterministically() {
-        let expected = PathBuf::from("/var/tmp/sample-library");
+        let expected = PathBuf::from("sample-library");
         let ret = expected.clone();
         let mut picker = FolderPicker::new()
             .with_override(move |_req: &Request| Answer::Paths(vec![ret.clone()]));

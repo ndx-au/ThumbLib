@@ -7,6 +7,7 @@ use tl_core::domain::TagNamespace;
 use tl_core::import::{ImportOptions, import_folder};
 use tl_core::stacks::write_through_asset;
 use tl_core::storage::LibraryDb;
+use tl_core::test_support::disk_tempdir;
 use tl_daemon::lifecycle::{DaemonPidInfo, write_pid_info};
 use tl_daemon::{DaemonError, DaemonEventKind, start_daemon};
 
@@ -17,7 +18,7 @@ fn write_test_png(path: &std::path::Path, w: u32, h: u32, color: [u8; 3]) {
 
 #[tokio::test]
 async fn daemon_lifecycle_auth_and_non_loopback_controls() {
-    let tmp = tempfile::tempdir_in("/var/tmp").expect("tempdir in /var/tmp");
+    let tmp = disk_tempdir().expect("disk tempdir");
     let config_dir = tmp.path().join("cfg");
     let paths = AppPaths::resolve(Some(config_dir.clone())).expect("resolve paths");
     let config = AppConfig::load_or_create(&paths).expect("load config");
@@ -139,7 +140,7 @@ async fn daemon_lifecycle_auth_and_non_loopback_controls() {
 
 #[tokio::test]
 async fn single_writer_coordinator_serializes_concurrent_writes_and_watcher_events() {
-    let tmp = tempfile::tempdir_in("/var/tmp").expect("tempdir in /var/tmp");
+    let tmp = disk_tempdir().expect("disk tempdir");
     let config_dir = tmp.path().join("cfg");
     let root_dir = tmp.path().join("root");
     fs::create_dir_all(&root_dir).expect("create root");

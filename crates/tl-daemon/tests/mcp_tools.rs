@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use tl_core::config::{AppConfig, AppPaths};
 use tl_core::domain::{CustomFieldDef, CustomFieldType, TagNamespace};
 use tl_core::storage::LibraryDb;
+use tl_core::test_support::disk_tempdir;
 use tl_daemon::{
     DaemonClient, ImportRequest, McpBackend, ThumbLibMcpServer, estimate_tokens, start_daemon,
 };
@@ -305,7 +306,7 @@ async fn exercise_all_eight_tools(
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn mcp_all_eight_tools_stdio_wal_and_http_daemon_proxy() {
-    let tmp = tempfile::tempdir_in("/var/tmp").expect("tempdir");
+    let tmp = disk_tempdir().expect("disk tempdir");
     let cfg = tmp.path().join("cfg");
     let root = tmp.path().join("lib");
     let paths = seed_reference_library(&cfg, &root);

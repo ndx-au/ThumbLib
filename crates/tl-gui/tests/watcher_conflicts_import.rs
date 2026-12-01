@@ -23,10 +23,10 @@ impl DroppedFile for TestDroppedDir {
     }
 }
 use image::{DynamicImage, ImageFormat, Rgba, RgbaImage};
-use tempfile::TempDir;
 use tl_core::config::SyncConflictPolicy;
 use tl_core::sidecar::Sidecar;
 use tl_core::storage::shadow_slot_path;
+use tl_core::test_support::disk_tempdir_with_prefix;
 use tl_core::watcher::DirtyShadowScheduler;
 use tl_gui::{EngineBridge, StudioCommand, StudioShell, StudioState};
 
@@ -72,14 +72,7 @@ fn wait_until<F: FnMut() -> bool>(timeout: Duration, mut pred: F) -> Duration {
 
 #[test]
 fn live_watcher_propagation_conflict_modal_echo_guard_scheduler_rebuild_and_drag_drop() {
-    let tmp = if Path::new("/var/tmp").is_dir() {
-        tempfile::Builder::new()
-            .prefix("tl-watcher-")
-            .tempdir_in("/var/tmp")
-            .expect("tempdir")
-    } else {
-        TempDir::new().expect("tempdir")
-    };
+    let tmp = disk_tempdir_with_prefix("tl-watcher-").expect("disk tempdir");
     let cfg = tmp.path().join("cfg");
     let root = tmp.path().join("lib");
     fs::create_dir_all(&root).expect("mkdir lib");

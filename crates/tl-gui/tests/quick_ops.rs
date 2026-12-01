@@ -9,6 +9,7 @@ use image::{DynamicImage, ImageFormat, Rgba, RgbaImage};
 use tempfile::TempDir;
 use tl_core::ops::{ConvertFormat, OutputMode, ResizePreset, TrashPort};
 use tl_core::preview::decode_bounded_rgba;
+use tl_core::test_support::disk_tempdir_with_prefix;
 use tl_gui::{
     CropAspectPreset, EngineBridge, QuickOpKind, StudioCommand, StudioShell, StudioState,
 };
@@ -27,14 +28,7 @@ impl TrashPort for RecordingTrash {
 }
 
 fn disk_tempdir() -> TempDir {
-    if Path::new("/var/tmp").is_dir() {
-        tempfile::Builder::new()
-            .prefix("tl-gui-ops-")
-            .tempdir_in("/var/tmp")
-            .expect("disk tempdir in /var/tmp")
-    } else {
-        TempDir::new().expect("tempdir")
-    }
+    disk_tempdir_with_prefix("tl-gui-ops-").expect("disk tempdir")
 }
 
 fn write_png(path: &Path, w: u32, h: u32) -> u64 {

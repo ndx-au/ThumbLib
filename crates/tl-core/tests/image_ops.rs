@@ -13,6 +13,7 @@ use tl_core::ops::{
 };
 use tl_core::preview::decode_bounded_rgba;
 use tl_core::storage::{AssetQuery, LibraryDb};
+use tl_core::test_support::disk_tempdir_with_prefix;
 
 #[derive(Default)]
 struct RecordingTrash {
@@ -222,14 +223,7 @@ fn resize_crop_convert_and_all_three_output_modes_work_end_to_end() {
 }
 
 fn disk_tempdir() -> TempDir {
-    if Path::new("/var/tmp").is_dir() {
-        tempfile::Builder::new()
-            .prefix("tl-image-ops-")
-            .tempdir_in("/var/tmp")
-            .expect("disk tempdir in /var/tmp")
-    } else {
-        TempDir::new().expect("tempdir")
-    }
+    disk_tempdir_with_prefix("tl-image-ops-").expect("disk tempdir")
 }
 
 #[test]

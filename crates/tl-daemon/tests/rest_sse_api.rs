@@ -7,6 +7,7 @@ use serde_json::json;
 use tl_core::config::{AppConfig, AppPaths};
 use tl_core::domain::{CustomFieldDef, CustomFieldType, TagNamespace};
 use tl_core::storage::LibraryDb;
+use tl_core::test_support::disk_tempdir;
 use tl_daemon::{
     AssetMutationRequest, BatchAssetMutationRequest, CreateStackRequest, DaemonClient,
     DaemonEventKind, ImportRequest, NoteAddition, OpsRequest, PatchStackRequest, SseNotification,
@@ -20,7 +21,7 @@ fn write_png(path: &std::path::Path, w: u32, h: u32, color: [u8; 3]) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn all_12_rest_and_sse_endpoints_over_http_and_unix_socket() {
-    let tmp = tempfile::tempdir_in("/var/tmp").expect("tempdir in /var/tmp");
+    let tmp = disk_tempdir().expect("disk tempdir");
     let cfg = tmp.path().join("cfg");
     let root = tmp.path().join("lib");
     fs::create_dir_all(&root).expect("create root");

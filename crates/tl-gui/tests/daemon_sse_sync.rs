@@ -10,6 +10,7 @@ use tl_core::config::{AppConfig, AppPaths};
 use tl_core::domain::TagNamespace;
 use tl_core::import::{ImportOptions, import_folder};
 use tl_core::storage::LibraryDb;
+use tl_core::test_support::disk_tempdir;
 use tl_daemon::{AssetMutationRequest, DaemonClient, TagPatch, is_process_alive, start_daemon};
 use tl_gui::{EngineBridge, EngineMode, StudioState};
 
@@ -87,7 +88,7 @@ fn sigkill_pid(pid: u32) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn gui_attaches_to_daemon_receives_sse_under_500ms_and_recovers_after_restart() {
-    let tmp = tempfile::tempdir_in("/var/tmp").expect("tempdir in /var/tmp");
+    let tmp = disk_tempdir().expect("disk tempdir");
     let cfg = tmp.path().join("cfg");
     let root = tmp.path().join("lib");
     fs::create_dir_all(&root).expect("create root");

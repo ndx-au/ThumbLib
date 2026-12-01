@@ -1,6 +1,7 @@
 use std::process::Command;
 
 use serde_json::Value;
+use tl_core::test_support::disk_tempdir;
 
 fn tl_bin() -> &'static str {
     env!("CARGO_BIN_EXE_tl")
@@ -8,7 +9,7 @@ fn tl_bin() -> &'static str {
 
 #[test]
 fn cli_daemon_start_status_stop_and_non_loopback_rejection() {
-    let tmp = tempfile::tempdir_in("/var/tmp").expect("tempdir in /var/tmp");
+    let tmp = disk_tempdir().expect("disk tempdir");
     let cfg = tmp.path().join("cfg");
 
     // Known-bad control: non-loopback bind address fails fast with structured error.

@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use tl_core::config::{AppConfig, AppPaths};
 use tl_core::domain::{CustomFieldDef, CustomFieldType, TagNamespace};
 use tl_core::storage::LibraryDb;
+use tl_core::test_support::disk_tempdir;
 use tokio::process::Command;
 
 fn write_png(path: &Path, w: u32, h: u32, color: [u8; 3]) {
@@ -294,7 +295,7 @@ async fn skill_workflow_over_stdio_wal_and_daemon_http() {
         "companion SKILL.md must be present in repo"
     );
 
-    let tmp = tempfile::tempdir_in("/var/tmp").expect("tempdir");
+    let tmp = disk_tempdir().expect("disk tempdir");
     let cfg = tmp.path().join("cfg");
     let root = tmp.path().join("lib");
     let paths = seed_library(&cfg, &root);

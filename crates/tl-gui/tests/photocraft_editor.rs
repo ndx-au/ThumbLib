@@ -17,7 +17,6 @@ use craft_keymap::Platform;
 use egui::{Context, Pos2, RawInput, Rect, vec2};
 use image::{DynamicImage, ImageFormat, Rgba, RgbaImage};
 use sha2::{Digest, Sha256};
-use tempfile::TempDir;
 use tl_core::config::{AppConfig, EditorSettings};
 use tl_core::editor::{
     EditorSource, PHOTOCRAFT_LATEST_RELEASE_API, ReleaseFetchOutcome, detect_editor_with,
@@ -25,6 +24,7 @@ use tl_core::editor::{
 };
 use tl_core::preview::PreviewTier;
 use tl_core::sidecar::Sidecar;
+use tl_core::test_support::disk_tempdir_with_prefix;
 use tl_gui::{EngineBridge, StudioCommand, StudioShell, StudioState};
 
 fn write_png(path: &Path, r: u8, g: u8, b: u8) {
@@ -134,14 +134,7 @@ fn render_frame(ctx: &Context, state: &mut StudioState, bridge: &mut EngineBridg
 
 #[test]
 fn photocraft_detection_priority_custom_args_sha256_download_tampered_control_and_save_back() {
-    let tmp = if Path::new("/var/tmp").is_dir() {
-        tempfile::Builder::new()
-            .prefix("tl-editor-")
-            .tempdir_in("/var/tmp")
-            .expect("tempdir")
-    } else {
-        TempDir::new().expect("tempdir")
-    };
+    let tmp = disk_tempdir_with_prefix("tl-editor-").expect("disk tempdir");
 
     // 1. Auto-detection strict priority: custom -> configured photocraft -> PATH -> OS install -> None
     let bin_custom = tmp.path().join("custom_ed");
