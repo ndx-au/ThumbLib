@@ -51,7 +51,6 @@ pub use state::{StudioCommand, StudioState, ToastItem, ToastLevel};
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
     use std::path::PathBuf;
     use std::time::{Duration, Instant};
 
@@ -259,6 +258,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn known_bad_control_unwritable_shadow_dir_surfaces_error_without_panic_or_corruption() {
+        use std::fs;
         use std::os::unix::fs::PermissionsExt;
 
         let tmp = TempDir::new().expect("temp dir");
