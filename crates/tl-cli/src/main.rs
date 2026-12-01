@@ -273,6 +273,15 @@ enum Command {
         #[command(subcommand)]
         command: DaemonCommand,
     },
+    /// Run the ThumbLib MCP server (`rmcp`) over stdio or Streamable HTTP.
+    Mcp {
+        /// Transport: `stdio` (default) or `http` (loopback Streamable HTTP + bearer token).
+        #[arg(long, default_value = "stdio")]
+        transport: String,
+        /// Optional loopback bind override for `--transport http` (default `127.0.0.1:0`).
+        #[arg(long)]
+        bind: Option<String>,
+    },
     /// Author chronological agent or creator notes on an asset.
     Note {
         #[command(subcommand)]
@@ -567,6 +576,38 @@ fn main() -> ExitCode {
         Some(Command::Op { command }) => run_op(args.config_dir, command, json, fields),
         Some(Command::Db { command }) => run_db(args.config_dir, command, json, fields),
         Some(Command::Daemon { command }) => run_daemon(args.config_dir, command, json, fields),
+        Some(Command::Mcp { transport, bind }) => {
+            run_mcp(args.config_dir, &transport, bind.as_deref())
+        }
+    }
+}
+
+fn run_mcp(config_dir: Option<PathBuf>, transport: &str, bind: Option<&str>) -> ExitCode {
+    let (paths, _config) = match config_paths(config_dir) {
+        Ok(pair) => pair,
+        Err(error) => return report_error(false, error.code(), &error),
+    };
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(rt) => rt,
+        Err(err) => return report_error(false, "runtime_error", &err),
+    };
+    let result = match transport.to_ascii_lowercase().as_str() {
+        "stdio" => runtime.block_on(tl_daemon::run_stdio(paths)),
+        "http" => runtime.block_on(tl_daemon::run_http(paths, bind)),
+        other => {
+            return report_error(
+                false,
+                "invalid_transport",
+                &format!("unknown MCP transport `{other}`; expected `stdio` or `http`"),
+            );
+        }
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => report_error(false, err.code(), &err),
     }
 }
 

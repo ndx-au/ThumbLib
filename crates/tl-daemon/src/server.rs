@@ -185,7 +185,11 @@ pub async fn start_daemon(
         ipc_socket: ipc_socket_str,
         shutdown_tx: Arc::clone(&shutdown_tx),
     };
-    let app = build_router(state, AuthState::new(token.clone()));
+    let app = crate::mcp::nest_daemon_mcp(
+        build_router(state, AuthState::new(token.clone())),
+        coordinator.clone(),
+        token.clone(),
+    );
 
     let server_task = tokio::spawn(async move {
         let mut tcp_rx = shutdown_rx.clone();

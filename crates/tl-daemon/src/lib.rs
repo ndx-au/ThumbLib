@@ -13,6 +13,7 @@ pub mod coordinator;
 pub mod error;
 pub mod events;
 pub mod lifecycle;
+pub mod mcp;
 pub mod server;
 
 pub use api::{
@@ -27,6 +28,7 @@ pub use lifecycle::{
     DaemonPidInfo, cleanup_pid_and_socket, inspect_or_clean_stale_pid, is_process_alive,
     read_pid_info, write_pid_info,
 };
+pub use mcp::{McpBackend, ThumbLibMcpServer, estimate_tokens, run_http, run_stdio};
 pub use server::{DaemonHandle, start_daemon};
 
 /// Query `GET /v1/health` over loopback HTTP using the bearer token from `daemon.token`.
