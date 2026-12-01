@@ -133,6 +133,7 @@ pub enum StudioCommand {
     CloseLightbox,
     LightboxStepGallery(isize),
     LightboxStepStack(isize),
+    ToggleYoutubeOverlay,
     // RHS Inspector commands (P02-S05)
     InspectorSetPrimaryRendition {
         asset_id: AssetId,
@@ -723,6 +724,13 @@ impl StudioState {
                 }
             }
             StudioAction::CopySelectedPaths => Some(StudioCommand::CopySelectedPaths),
+            StudioAction::ToggleYoutubeOverlay => {
+                if self.lightbox.is_some() {
+                    Some(StudioCommand::ToggleYoutubeOverlay)
+                } else {
+                    None
+                }
+            }
             StudioAction::FitToScreen
             | StudioAction::ActualPixels
             | StudioAction::NextStackVariant
@@ -1184,6 +1192,11 @@ impl StudioState {
             }
             StudioCommand::CloseLightbox => {
                 self.lightbox = None;
+            }
+            StudioCommand::ToggleYoutubeOverlay => {
+                if let Some(lb) = self.lightbox.as_mut() {
+                    lb.toggle_youtube_overlay();
+                }
             }
             StudioCommand::LightboxStepGallery(delta) => {
                 let Some(current_id) = self.lightbox.as_ref().map(|lb| lb.asset_id) else {

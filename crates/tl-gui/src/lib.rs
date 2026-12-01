@@ -33,6 +33,9 @@ pub use inspector::{
 pub use keymap::{StudioAction, StudioKeymap};
 pub use lightbox::{
     LightboxCamera, LightboxState, MAX_LIGHTBOX_ZOOM, MIN_LIGHTBOX_ZOOM, PIXEL_GRID_ZOOM_THRESHOLD,
+    YT_CANVAS_HEIGHT, YT_CANVAS_WIDTH, YT_MOBILE_VIEW_H, YT_MOBILE_VIEW_W, YT_SIDEBAR_VIEW_H,
+    YT_SIDEBAR_VIEW_W, YT_TIMESTAMP_HEIGHT_FRAC, YT_TIMESTAMP_INSET_BOTTOM_FRAC,
+    YT_TIMESTAMP_INSET_RIGHT_FRAC, YT_TIMESTAMP_WIDTH_FRAC, YoutubeOverlayLayout,
 };
 pub use ops_ui::{
     ConvertDraft, CropAspectPreset, CropDraft, QuickOpKind, QuickOpModal, ResizeDraft,

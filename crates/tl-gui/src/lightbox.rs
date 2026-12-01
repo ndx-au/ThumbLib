@@ -1,7 +1,7 @@
 //! Full-Screen Lightbox Viewer: pure-math `LightboxCamera` (cursor-anchored zoom 10%–1600%,
 //! crisp pixel grid >400%, MMB / LMB+RMB / `Space`+LMB pan, pan/zoom clamping),
-//! quick-view shortcuts (`0`/`F`/`1`), gallery stepping (`Left`/`Right`), and locked-zoom
-//! stack variant stepping (`Tab` / `[` / `]`).
+//! quick-view shortcuts (`0`/`F`/`1`), gallery stepping (`Left`/`Right`), locked-zoom
+//! stack variant stepping (`Tab` / `[` / `]`), and the `Y` YouTube safe-zone / downscale overlay.
 
 use egui::{
     Align2, Color32, CornerRadius, FontId, Key, PointerButton, Pos2, Rect, RichText, Sense, Stroke,
@@ -17,6 +17,133 @@ use crate::state::{StudioCommand, StudioState};
 pub const MIN_LIGHTBOX_ZOOM: f32 = 0.10;
 pub const MAX_LIGHTBOX_ZOOM: f32 = 16.0;
 pub const PIXEL_GRID_ZOOM_THRESHOLD: f32 = 4.0;
+
+/// Canonical YouTube landscape thumbnail canvas (PRD resize preset).
+pub const YT_CANVAS_WIDTH: f32 = 1280.0;
+pub const YT_CANVAS_HEIGHT: f32 = 720.0;
+
+/// Desktop player timestamp badge fractions of the displayed image (bottom-right chrome).
+pub const YT_TIMESTAMP_WIDTH_FRAC: f32 = 0.11;
+pub const YT_TIMESTAMP_HEIGHT_FRAC: f32 = 0.065;
+pub const YT_TIMESTAMP_INSET_RIGHT_FRAC: f32 = 0.012;
+pub const YT_TIMESTAMP_INSET_BOTTOM_FRAC: f32 = 0.040;
+
+/// YouTube sidebar / related-video thumbnail viewport (16:9).
+pub const YT_SIDEBAR_VIEW_W: f32 = 168.0;
+pub const YT_SIDEBAR_VIEW_H: f32 = 94.0;
+
+/// YouTube mobile home-feed thumbnail viewport (16:9).
+pub const YT_MOBILE_VIEW_W: f32 = 320.0;
+pub const YT_MOBILE_VIEW_H: f32 = 180.0;
+
+/// Pure-math layout for the YouTube preview overlay relative to a displayed image rect.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct YoutubeOverlayLayout {
+    /// Bottom-right timestamp safe-zone mask in screen space.
+    pub timestamp_safe_zone: Rect,
+    /// Sidebar downscale simulator pane (screen space).
+    pub sidebar_pane: Rect,
+    /// UV rect `[0,1]` sampled into the sidebar pane (cover crop).
+    pub sidebar_uv: Rect,
+    /// Mobile downscale simulator pane (screen space).
+    pub mobile_pane: Rect,
+    /// UV rect `[0,1]` sampled into the mobile pane (cover crop).
+    pub mobile_uv: Rect,
+}
+
+impl YoutubeOverlayLayout {
+    /// Compute overlay geometry for the currently displayed image rectangle inside `viewport`.
+    ///
+    /// Timestamp mask tracks the image bounds at Fit / 100% / zoomed states. Sidebar and mobile
+    /// simulator panes sit in the viewport chrome (bottom-left) and sample a center-cover crop of
+    /// the primary rendition matching YouTube's 16:9 thumbnail framing.
+    pub fn compute(viewport: Rect, image_rect: Rect) -> Self {
+        let img = sanitize_rect(image_rect);
+        let vp = sanitize_rect(viewport);
+
+        let ts_w = img.width() * YT_TIMESTAMP_WIDTH_FRAC;
+        let ts_h = img.height() * YT_TIMESTAMP_HEIGHT_FRAC;
+        let ts_inset_x = img.width() * YT_TIMESTAMP_INSET_RIGHT_FRAC;
+        let ts_inset_y = img.height() * YT_TIMESTAMP_INSET_BOTTOM_FRAC;
+        let timestamp_safe_zone = Rect::from_min_size(
+            Pos2::new(img.max.x - ts_inset_x - ts_w, img.max.y - ts_inset_y - ts_h),
+            vec2(ts_w.max(1.0), ts_h.max(1.0)),
+        );
+
+        let pane_gap = 12.0_f32;
+        let pane_margin = 16.0_f32;
+        let sidebar_pane = Rect::from_min_size(
+            Pos2::new(
+                vp.min.x + pane_margin,
+                vp.max.y - pane_margin - YT_SIDEBAR_VIEW_H,
+            ),
+            vec2(YT_SIDEBAR_VIEW_W, YT_SIDEBAR_VIEW_H),
+        );
+        let mobile_pane = Rect::from_min_size(
+            Pos2::new(
+                sidebar_pane.max.x + pane_gap,
+                vp.max.y - pane_margin - YT_MOBILE_VIEW_H,
+            ),
+            vec2(YT_MOBILE_VIEW_W, YT_MOBILE_VIEW_H),
+        );
+
+        Self {
+            timestamp_safe_zone,
+            sidebar_pane,
+            sidebar_uv: cover_uv(YT_SIDEBAR_VIEW_W, YT_SIDEBAR_VIEW_H),
+            mobile_pane,
+            mobile_uv: cover_uv(YT_MOBILE_VIEW_W, YT_MOBILE_VIEW_H),
+        }
+    }
+}
+
+/// Center-cover UV window that maps a 16:9 source canvas into a destination viewport.
+fn cover_uv(dest_w: f32, dest_h: f32) -> Rect {
+    let src_aspect = YT_CANVAS_WIDTH / YT_CANVAS_HEIGHT;
+    let dest_aspect = if dest_h > 0.0 && dest_w.is_finite() && dest_h.is_finite() {
+        dest_w / dest_h
+    } else {
+        src_aspect
+    };
+    if !dest_aspect.is_finite() || dest_aspect <= 0.0 {
+        return Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+    }
+    if dest_aspect > src_aspect {
+        // Destination is wider: crop top/bottom.
+        let visible_h = src_aspect / dest_aspect;
+        let y0 = ((1.0 - visible_h) * 0.5).clamp(0.0, 1.0);
+        Rect::from_min_max(
+            Pos2::new(0.0, y0),
+            Pos2::new(1.0, (y0 + visible_h).min(1.0)),
+        )
+    } else if dest_aspect < src_aspect {
+        // Destination is taller: crop left/right.
+        let visible_w = dest_aspect / src_aspect;
+        let x0 = ((1.0 - visible_w) * 0.5).clamp(0.0, 1.0);
+        Rect::from_min_max(
+            Pos2::new(x0, 0.0),
+            Pos2::new((x0 + visible_w).min(1.0), 1.0),
+        )
+    } else {
+        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0))
+    }
+}
+
+fn sanitize_rect(r: Rect) -> Rect {
+    let min_x = if r.min.x.is_finite() { r.min.x } else { 0.0 };
+    let min_y = if r.min.y.is_finite() { r.min.y } else { 0.0 };
+    let max_x = if r.max.x.is_finite() {
+        r.max.x.max(min_x)
+    } else {
+        min_x
+    };
+    let max_y = if r.max.y.is_finite() {
+        r.max.y.max(min_y)
+    } else {
+        min_y
+    };
+    Rect::from_min_max(Pos2::new(min_x, min_y), Pos2::new(max_x, max_y))
+}
 
 /// Pure-math viewport camera for the full-screen lightbox.
 #[derive(Debug, Clone, PartialEq)]
@@ -216,6 +343,8 @@ pub struct LightboxState {
     pub stack_members: Vec<StackMemberSummary>,
     pub stack_index: usize,
     pub needs_initial_fit: bool,
+    /// Session-local YouTube preview overlay (`Y`); never persisted or written to sidecars.
+    pub youtube_overlay: bool,
 }
 
 impl LightboxState {
@@ -227,7 +356,13 @@ impl LightboxState {
             stack_members,
             stack_index,
             needs_initial_fit: true,
+            youtube_overlay: false,
         }
+    }
+
+    /// Toggle the YouTube safe-zone / downscale overlay without touching zoom, pan, or stack index.
+    pub fn toggle_youtube_overlay(&mut self) {
+        self.youtube_overlay = !self.youtube_overlay;
     }
 
     /// Step to the next or previous variant inside the current Stack while **strictly preserving
@@ -241,11 +376,11 @@ impl LightboxState {
         self.stack_index = next;
         let next_id = self.stack_members[next].asset_id;
         self.asset_id = next_id;
-        // Intentionally DO NOT touch `self.camera` or `self.needs_initial_fit`: zoom & pan stay locked.
+        // Intentionally DO NOT touch `self.camera`, overlay, or `self.needs_initial_fit`.
         Some(next_id)
     }
 
-    /// Switch to an unrelated gallery asset (resets to Fit-to-Screen).
+    /// Switch to an unrelated gallery asset (resets to Fit-to-Screen; clears overlay).
     pub fn switch_gallery_asset(&mut self, asset_id: AssetId, bridge: &EngineBridge) {
         let (stack_members, stack_index) = load_stack_members(asset_id, bridge);
         self.asset_id = asset_id;
@@ -253,6 +388,7 @@ impl LightboxState {
         self.stack_index = stack_index;
         self.camera = LightboxCamera::default();
         self.needs_initial_fit = true;
+        self.youtube_overlay = false;
     }
 }
 
@@ -416,8 +552,8 @@ pub fn show_lightbox_overlay(
 
                 // Paint image or placeholder.
                 let painter = ui.painter_at(viewport);
+                let img_rect = lb.camera.image_rect(viewport, img_size);
                 if let Some(tid) = tex_id {
-                    let img_rect = lb.camera.image_rect(viewport, img_size);
                     painter.image(
                         tid,
                         img_rect,
@@ -426,6 +562,10 @@ pub fn show_lightbox_overlay(
                     );
                     if lb.camera.shows_pixel_grid() {
                         paint_pixel_grid(&painter, viewport, img_rect, img_size, lb.camera.zoom);
+                    }
+                    if lb.youtube_overlay && img_size.x > 0.0 && img_size.y > 0.0 {
+                        let layout = YoutubeOverlayLayout::compute(viewport, img_rect);
+                        paint_youtube_overlay(&painter, tid, &layout);
                     }
                 } else if let Some(err) = error_msg {
                     painter.text(
@@ -442,6 +582,17 @@ pub fn show_lightbox_overlay(
                         "Loading full-resolution preview...",
                         FontId::proportional(14.0),
                         Color32::from_gray(180),
+                    );
+                }
+
+                // YouTube overlay status cue in HUD when enabled.
+                if lb.youtube_overlay {
+                    painter.text(
+                        Pos2::new(viewport.min.x + 16.0, viewport.max.y - 28.0),
+                        Align2::LEFT_CENTER,
+                        "YouTube preview (Y) — safe-zone + sidebar/mobile downscale",
+                        FontId::proportional(11.0),
+                        Color32::from_rgb(255, 210, 120),
                     );
                 }
 
@@ -545,6 +696,64 @@ pub fn show_lightbox_overlay(
                 }
             }
         });
+}
+
+fn paint_youtube_overlay(
+    painter: &egui::Painter,
+    texture_id: egui::TextureId,
+    layout: &YoutubeOverlayLayout,
+) {
+    // Timestamp safe-zone mask (semi-transparent red hatch over the player chrome region).
+    let ts = layout.timestamp_safe_zone;
+    if ts.is_positive() {
+        painter.rect_filled(
+            ts,
+            CornerRadius::same(3),
+            Color32::from_rgba_unmultiplied(220, 40, 40, 110),
+        );
+        painter.rect_stroke(
+            ts,
+            CornerRadius::same(3),
+            Stroke::new(1.5, Color32::from_rgb(255, 90, 90)),
+            egui::StrokeKind::Outside,
+        );
+        painter.text(
+            Pos2::new(ts.center().x, ts.min.y - 2.0),
+            Align2::CENTER_BOTTOM,
+            "YT time",
+            FontId::proportional(10.0),
+            Color32::from_rgb(255, 180, 180),
+        );
+    }
+
+    // Sidebar + mobile downscale simulators (cover-crop UV of the primary texture).
+    for (pane, uv, label) in [
+        (layout.sidebar_pane, layout.sidebar_uv, "Sidebar"),
+        (layout.mobile_pane, layout.mobile_uv, "Mobile"),
+    ] {
+        if !pane.is_positive() {
+            continue;
+        }
+        painter.rect_filled(
+            pane.expand(6.0),
+            CornerRadius::same(6),
+            Color32::from_rgba_unmultiplied(12, 14, 18, 230),
+        );
+        painter.image(texture_id, pane, uv, Color32::WHITE);
+        painter.rect_stroke(
+            pane,
+            CornerRadius::same(2),
+            Stroke::new(1.0, Color32::from_gray(180)),
+            egui::StrokeKind::Outside,
+        );
+        painter.text(
+            Pos2::new(pane.min.x, pane.min.y - 4.0),
+            Align2::LEFT_BOTTOM,
+            label,
+            FontId::proportional(10.0),
+            Color32::from_gray(210),
+        );
+    }
 }
 
 fn paint_pixel_grid(

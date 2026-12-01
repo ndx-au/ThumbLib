@@ -57,8 +57,16 @@ impl StudioShell {
         }
 
         // When the full-screen Lightbox is open, render it full-screen and bypass gallery panels.
+        // Still honor craft-keymap chords (notably `Y` YouTube overlay and Escape) so Preferences
+        // overrides apply once P05-S02 lands. Force `typing: false` so egui widget focus (e.g. after
+        // Tab stack-stepping) cannot swallow plain letter chords like `Y`.
         if state.lightbox.is_some() {
             crate::lightbox::show_lightbox_overlay(ui, state, bridge, &mut commands);
+            for action in state.keymap.collect_frame_actions(&ctx, false) {
+                if let Some(cmd) = state.command_for_action(action) {
+                    commands.push(cmd);
+                }
+            }
             crate::ops_ui::show_quick_op_modal(&ctx, state, &mut commands);
             Self::show_toasts(&ctx, state);
             for cmd in commands {

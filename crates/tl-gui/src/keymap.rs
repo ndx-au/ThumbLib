@@ -17,6 +17,7 @@ pub enum StudioAction {
     ActualPixels,
     NextStackVariant,
     PrevStackVariant,
+    ToggleYoutubeOverlay,
     CopySelectedPaths,
 }
 
@@ -31,6 +32,7 @@ impl StudioAction {
             Self::ActualPixels => "lightbox.actual_pixels",
             Self::NextStackVariant => "lightbox.stack_next",
             Self::PrevStackVariant => "lightbox.stack_prev",
+            Self::ToggleYoutubeOverlay => "lightbox.youtube_overlay",
             Self::CopySelectedPaths => "gallery.copy_selected_paths",
         }
     }
@@ -45,6 +47,7 @@ impl StudioAction {
             "lightbox.actual_pixels" => Some(Self::ActualPixels),
             "lightbox.stack_next" => Some(Self::NextStackVariant),
             "lightbox.stack_prev" => Some(Self::PrevStackVariant),
+            "lightbox.youtube_overlay" => Some(Self::ToggleYoutubeOverlay),
             "gallery.copy_selected_paths" => Some(Self::CopySelectedPaths),
             _ => None,
         }
@@ -103,6 +106,11 @@ impl StudioKeymap {
                 StudioAction::PrevStackVariant.command_id(),
                 "Previous Stack Variant",
                 &["["],
+            ),
+            (
+                StudioAction::ToggleYoutubeOverlay.command_id(),
+                "YouTube Preview Overlay",
+                &["Y"],
             ),
             (
                 StudioAction::CopySelectedPaths.command_id(),
