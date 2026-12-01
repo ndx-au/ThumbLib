@@ -79,11 +79,14 @@ impl LibraryDb {
         if !abs_path.is_absolute() {
             return Err(InvalidRootPath(abs_path.to_owned()).into());
         }
-        let abs_str = path_to_string(abs_path)?;
-        if let Some(existing) = self.get_root_by_path(abs_path)? {
+        // Prefer the OS-canonical absolute path so later lookups that canonicalize
+        // (e.g. macOS `/var` → `/private/var`) strip cleanly against the root.
+        let canon_root = std::fs::canonicalize(abs_path).unwrap_or_else(|_| abs_path.to_owned());
+        let abs_str = path_to_string(&canon_root)?;
+        if let Some(existing) = self.get_root_by_path(&canon_root)? {
             if let Some(paths) = paths {
                 let mut config = AppConfig::load_or_create(paths)?;
-                config.add_watch_root(abs_path);
+                config.add_watch_root(&canon_root);
                 config.save(paths)?;
             }
             return Ok(existing);
@@ -91,7 +94,7 @@ impl LibraryDb {
         let derived_label = label
             .map(ToOwned::to_owned)
             .or_else(|| {
-                abs_path
+                canon_root
                     .file_name()
                     .and_then(|name| name.to_str())
                     .map(ToOwned::to_owned)
@@ -100,7 +103,7 @@ impl LibraryDb {
         let record = RootRecord {
             id: RootId::new(),
             label: derived_label,
-            abs_path: abs_path.to_owned(),
+            abs_path: canon_root.clone(),
             created_at: Utc::now(),
         };
         self.conn.execute(
@@ -114,7 +117,7 @@ impl LibraryDb {
         )?;
         if let Some(paths) = paths {
             let mut config = AppConfig::load_or_create(paths)?;
-            config.add_watch_root(abs_path);
+            config.add_watch_root(&canon_root);
             config.save(paths)?;
         }
         Ok(record)

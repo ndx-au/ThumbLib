@@ -2,7 +2,7 @@
 
 **Local-first, cross-platform visual asset manager, thumbnail studio, and agent-ready library daemon written in pure Rust.**
 
-> **Project status:** Planning & specification complete ([PRD v1.0](PRD.md), [Roadmap](ROADMAP.md)). Implementation begins with `P00` (Cargo workspace bootstrap, `storytold/craft-libs` pinning, and v1 sidecar contracts). No release binaries exist yet.
+> **Project status:** Implementation through `P05` (M3 cross-platform GA). See [ROADMAP.md](ROADMAP.md), [docs/packaging.md](docs/packaging.md), and [ADR-0007](docs/decisions/0007-release-packaging-matrix.md) for the release packaging matrix. Linux `.tar.gz` / `.deb` scripts are in-tree; macOS/Windows installers are external packaging qualifications.
 
 ThumbLib solves thumbnail file sprawl for content creators working across AI-assisted, traditional, and hybrid creative pipelines. Instead of trapping files in an opaque vault or embedding black-box AI generation into the GUI, ThumbLib serves as the **structural backbone**: it organizes thumbnails directly on your real filesystem, tracks multi-format renditions and YouTube A/B/C split-test stacks, keeps dual-redundant metadata (portable JSON sidecars + fast SQLite FTS5), handles fast previewing and lightweight image transforms, delegates heavy editing to external tools (defaulting to [PhotoCraft](https://github.com/storytold/photocraft)), and exposes a token-efficient CLI, MCP server, and loopback HTTP/SSE daemon for external AI agents.
 
@@ -60,12 +60,32 @@ Run `tl config paths --json` to initialize or read `config.json` and see the eff
 
 ---
 
+## Install (developer / packaging smoke)
+
+```bash
+# Prefer a disk-backed work dir (never /tmp tmpfs for targets on Linux workstations).
+export CARGO_BUILD_JOBS=2
+cargo +1.95.0 build --release -p tl-cli -p tl-gui
+# or: ./scripts/package-linux.sh /var/tmp/tl-p05-linux-pkg
+```
+
+Run with an isolated config directory:
+
+```bash
+tl --config-dir /var/tmp/tl-dev-cfg --version
+# THUMBLIB_CONFIG_DIR=/var/tmp/tl-dev-cfg tl daemon start|status|stop
+# tl mcp --help
+```
+
+Full packaging notes, security boundary, and platform paths: [docs/packaging.md](docs/packaging.md).
+
 ## Documentation & Contributor Entry Points
 
 | Document | Purpose |
 | --- | --- |
 | [PRD.md](PRD.md) | Authoritative Product Requirements Document (product intent, domain model, sidecar schemas, GUI/CLI/MCP/API contracts, NFRs) |
 | [ROADMAP.md](ROADMAP.md) | Delivery plan organized into Milestones (`M0`–`M3`), Phases (`P00`–`P05`), exit gates, and workslice mappings |
+| [docs/packaging.md](docs/packaging.md) | Install paths, security boundary, Linux packaging script, smoke recipe |
 | [AGENTS.md](AGENTS.md) | Complete delivery workflow, ThumbLib engineering standards, verification/known-bad control rules, commit signing, and CI runner policy |
 | [GitHub Issues](https://github.com/ndx-au/ThumbLib/issues) | Live execution state and acceptance evidence per workslice ([workslice template](.github/ISSUE_TEMPLATE/workslice.md)) |
 | [.progress/README.md](.progress/README.md) | Append-only session history (`dotProgress`) |

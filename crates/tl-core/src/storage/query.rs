@@ -1,6 +1,7 @@
 //! Indexed filter + FTS5 query engine and asset/stack lookup APIs.
 
 use std::collections::BTreeMap;
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
@@ -548,10 +549,23 @@ impl LibraryDb {
         let input_path = Path::new(identifier);
         let normalized = identifier.replace('\\', "/");
         let roots = self.list_roots()?;
+        // Canonicalize so macOS `/var/tmp` vs `/private/var/tmp` (and similar OS
+        // aliases) still strip against the registered Library Root.
+        let abs_lookup: Option<PathBuf> = if input_path.is_absolute() {
+            Some(fs::canonicalize(input_path).unwrap_or_else(|_| input_path.to_path_buf()))
+        } else {
+            None
+        };
 
         for root in &roots {
-            let rel = if input_path.is_absolute() {
-                let Ok(stripped) = input_path.strip_prefix(&root.abs_path) else {
+            let rel = if let Some(abs) = abs_lookup.as_ref() {
+                let root_canon =
+                    fs::canonicalize(&root.abs_path).unwrap_or_else(|_| root.abs_path.clone());
+                let stripped = abs
+                    .strip_prefix(&root_canon)
+                    .or_else(|_| abs.strip_prefix(&root.abs_path))
+                    .or_else(|_| input_path.strip_prefix(&root.abs_path));
+                let Ok(stripped) = stripped else {
                     continue;
                 };
                 stripped.to_string_lossy().replace('\\', "/")
