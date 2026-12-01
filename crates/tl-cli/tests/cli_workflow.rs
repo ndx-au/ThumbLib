@@ -21,6 +21,25 @@ fn run_tl(cfg_dir: &Path, home_dir: &Path, args: &[&str]) -> Output {
         .expect("spawn tl")
 }
 
+fn assert_tl_ok(out: &Output, step: &str) {
+    assert!(
+        out.status.success(),
+        "{step} failed (status={:?})\nstdout:\n{}\nstderr:\n{}",
+        out.status.code(),
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+fn assert_tl_err(out: &Output, step: &str) {
+    assert!(
+        !out.status.success(),
+        "{step} unexpectedly succeeded\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
 fn parse_single_line_json(bytes: &[u8]) -> Value {
     let text = std::str::from_utf8(bytes).expect("valid utf8");
     let trimmed = text.trim_end_matches('\n');
@@ -175,7 +194,7 @@ fn gate1_full_cli_workflow_projection_and_known_bad_controls() {
         &home,
         &["tag", "rm", &id_a, "--type", "user", "bold", "--json"],
     );
-    assert!(out.status.success());
+    assert_tl_ok(&out, "tag rm");
 
     // 4. field define, set, list, rm
     let out = run_tl(
@@ -192,7 +211,7 @@ fn gate1_full_cli_workflow_projection_and_known_bad_controls() {
             "--json",
         ],
     );
-    assert!(out.status.success());
+    assert_tl_ok(&out, "field define ctr_percent");
     let out = run_tl(
         &cfg,
         &home,
@@ -211,23 +230,19 @@ fn gate1_full_cli_workflow_projection_and_known_bad_controls() {
             "--json",
         ],
     );
-    assert!(out.status.success());
+    assert_tl_ok(&out, "field define platform");
     let out = run_tl(
         &cfg,
         &home,
         &["field", "set", &id_a, "ctr_percent", "6.8", "--json"],
     );
-    assert!(
-        out.status.success(),
-        "field set failed: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert_tl_ok(&out, "field set ctr_percent");
     let out = run_tl(
         &cfg,
         &home,
         &["field", "set", &id_a, "platform", "youtube", "--json"],
     );
-    assert!(out.status.success());
+    assert_tl_ok(&out, "field set platform");
 
     // 5. note add
     let out = run_tl(
@@ -243,7 +258,7 @@ fn gate1_full_cli_workflow_projection_and_known_bad_controls() {
             "--json",
         ],
     );
-    assert!(out.status.success());
+    assert_tl_ok(&out, "note add");
 
     // 6. stack create, add, set-cover, remove
     let out = run_tl(
@@ -273,19 +288,19 @@ fn gate1_full_cli_workflow_projection_and_known_bad_controls() {
     assert_eq!(stack["members"].as_array().unwrap().len(), 2);
 
     let out = run_tl(&cfg, &home, &["stack", "add", &stack_id, &id_c, "--json"]);
-    assert!(out.status.success());
+    assert_tl_ok(&out, "stack add");
     let out = run_tl(
         &cfg,
         &home,
         &["stack", "set-cover", &stack_id, &id_b, "--json"],
     );
-    assert!(out.status.success());
+    assert_tl_ok(&out, "stack set-cover");
     let out = run_tl(
         &cfg,
         &home,
         &["stack", "remove", &stack_id, &id_c, "--json"],
     );
-    assert!(out.status.success());
+    assert_tl_ok(&out, "stack remove");
     assert!(ep42.join("hero_c.tl.json").is_file());
 
     // 7. query --json --fields path,tags,state with FTS5 --text + --field
@@ -328,7 +343,7 @@ fn gate1_full_cli_workflow_projection_and_known_bad_controls() {
             "--json",
         ],
     );
-    assert!(out.status.success());
+    assert_tl_ok(&out, "info");
     let info = parse_single_line_json(&out.stdout);
     assert_eq!(info["stack"]["stack_id"], stack_id);
     assert_eq!(info["stack"]["cover_asset_id"], id_b);
@@ -346,7 +361,7 @@ fn gate1_full_cli_workflow_projection_and_known_bad_controls() {
         &home,
         &["query", "--json", "--fields", "path,does_not_exist"],
     );
-    assert!(!out.status.success());
+    assert_tl_err(&out, "query unknown --fields");
     let err = parse_single_line_json(&out.stderr);
     assert_eq!(err["error"], "unknown_field");
     assert!(err["message"].as_str().unwrap().contains("does_not_exist"));
@@ -365,7 +380,7 @@ fn gate1_full_cli_workflow_projection_and_known_bad_controls() {
             "--json",
         ],
     );
-    assert!(!out.status.success());
+    assert_tl_err(&out, "tag add bogus namespace");
     let err = parse_single_line_json(&out.stderr);
     assert_eq!(err["error"], "invalid_tag_namespace");
     assert_eq!(hash_file(&hero_c_sidecar), c_hash_before);
@@ -383,7 +398,7 @@ fn gate1_full_cli_workflow_projection_and_known_bad_controls() {
             "--json",
         ],
     );
-    assert!(!out.status.success());
+    assert_tl_err(&out, "field set non-number");
     let err = parse_single_line_json(&out.stderr);
     assert_eq!(err["error"], "invalid_custom_field_value");
     assert_eq!(hash_file(&hero_c_sidecar), c_hash_before);
@@ -401,7 +416,7 @@ fn gate1_full_cli_workflow_projection_and_known_bad_controls() {
             "--json",
         ],
     );
-    assert!(!out.status.success());
+    assert_tl_err(&out, "field set invalid option");
     let err = parse_single_line_json(&out.stderr);
     assert_eq!(err["error"], "invalid_custom_field_value");
     assert_eq!(hash_file(&hero_c_sidecar), c_hash_before);
@@ -409,21 +424,21 @@ fn gate1_full_cli_workflow_projection_and_known_bad_controls() {
 
     // 10. CLI entry-point checks for Gate 3 (sync --report) and Gate 4 (db shadow-backup/verify/rebuild)
     let out = run_tl(&cfg, &home, &["sync", "--report", "--json"]);
-    assert!(out.status.success());
+    assert_tl_ok(&out, "sync --report");
     let sync_rep = parse_single_line_json(&out.stdout);
     assert_eq!(sync_rep["mode"], "report");
 
     let out = run_tl(&cfg, &home, &["db", "shadow-backup", "--json"]);
-    assert!(out.status.success());
+    assert_tl_ok(&out, "db shadow-backup");
     let out = run_tl(&cfg, &home, &["db", "verify", "--json"]);
-    assert!(out.status.success());
+    assert_tl_ok(&out, "db verify");
 
     // Corrupt DB -> verify fails -> rebuild-from-sidecars restores 100% parity
     fs::write(cfg.join("thumblib.sqlite"), [0_u8; 32]).expect("corrupt db");
     let out = run_tl(&cfg, &home, &["db", "verify", "--json"]);
-    assert!(!out.status.success());
+    assert_tl_err(&out, "db verify after corruption");
     let out = run_tl(&cfg, &home, &["db", "rebuild-from-sidecars", "--json"]);
-    assert!(out.status.success());
+    assert_tl_ok(&out, "db rebuild-from-sidecars");
     let rebuilt = parse_single_line_json(&out.stdout);
     assert_eq!(rebuilt["assets_indexed"], 3);
     assert_eq!(rebuilt["verify"]["ok"], true);

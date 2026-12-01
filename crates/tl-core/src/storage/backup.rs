@@ -88,16 +88,25 @@ pub fn shadow_backup(paths: &AppPaths, keep: u8) -> Result<ShadowBackupReport, S
         .join(format!(".thumblib.shadow.staging.{}.sqlite", Ulid::new()));
 
     let backup_result = (|| -> Result<(), StorageError> {
+        // Open the live DB read/write: WAL mode needs -shm/-wal updates even for a
+        // consistent online backup snapshot. SQLITE_OPEN_READ_ONLY fails on Windows
+        // (and can fail on other hosts) when those sidecars must be touched.
         let src = Connection::open_with_flags(
             &paths.database,
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )?;
+        src.busy_timeout(Duration::from_millis(super::schema::BUSY_TIMEOUT_MS))?;
         let mut dst = Connection::open(&staging_path)?;
-        let backup = Backup::new(&src, &mut dst)?;
-        backup.run_to_completion(128, Duration::from_millis(5), None)?;
-        drop(backup);
+        {
+            let backup = Backup::new(&src, &mut dst)?;
+            backup.run_to_completion(128, Duration::from_millis(5), None)?;
+        }
+        // Collapse any WAL pages into the staging main DB so validation/rename do
+        // not depend on -wal/-shm, then force DELETE journal for a single-file artifact.
+        dst.execute_batch("PRAGMA wal_checkpoint(TRUNCATE); PRAGMA journal_mode=DELETE;")?;
         drop(dst);
         drop(src);
+        remove_wal_sidecars(&staging_path);
         sync_file(&staging_path)?;
         Ok(())
     })();
@@ -649,11 +658,9 @@ fn quick_check_sqlite_file(path: &Path) -> Result<String, String> {
     if meta.len() < 100 {
         return Err(format!("staged shadow is truncated ({} bytes)", meta.len()));
     }
-    let conn = Connection::open_with_flags(
-        path,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
-    .map_err(|err| err.to_string())?;
+    // Prefer a normal open over READ_ONLY: a WAL leftover (or Windows file locking)
+    // can make SQLITE_OPEN_READ_ONLY fail even when the staged file is healthy.
+    let conn = Connection::open(path).map_err(|err| err.to_string())?;
     let rows = run_quick_check(&conn)?;
     if rows.len() == 1 && rows[0] == "ok" {
         Ok("ok".to_owned())
@@ -694,7 +701,13 @@ fn remove_wal_sidecars(db_path: &Path) {
 }
 
 fn sync_file(path: &Path) -> Result<(), StorageError> {
-    let file = File::open(path).map_err(|source| StorageError::io(path, source))?;
+    // Windows FlushFileBuffers requires GENERIC_WRITE; a read-only open makes
+    // File::sync_all fail with access denied even when the path is otherwise fine.
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+        .map_err(|source| StorageError::io(path, source))?;
     file.sync_all()
         .map_err(|source| StorageError::io(path, source))
 }
