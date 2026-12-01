@@ -1,5 +1,4 @@
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 use craft_keymap::Platform;
@@ -390,34 +389,40 @@ fn inspector_single_and_batch_mixed_edits_renditions_stack_lineage_notes_and_all
     // 6. KNOWN-BAD CONTROL 2 (Exit Gate 1 — read-only sidecar parent directory write failure):
     //    Make `root_dir` read-only (`0555`), attempt a state edit, confirm non-blocking error
     //    banner, SQLite SAVEPOINT rollback (stays "published"), and uncorrupted DB.
-    let mut perms = fs::metadata(&root_dir).expect("meta").permissions();
-    perms.set_mode(0o555);
-    fs::set_permissions(&root_dir, perms).expect("chmod 0555");
+    //    (Unix-only: Windows ACL read-only semantics differ and are covered by packaging smoke.)
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
 
-    state.apply_command(
-        StudioCommand::InspectorBatchSetState(Some("archived".into())),
-        &mut bridge,
-    );
+        let mut perms = fs::metadata(&root_dir).expect("meta").permissions();
+        perms.set_mode(0o555);
+        fs::set_permissions(&root_dir, perms).expect("chmod 0555");
 
-    // Restore permissions immediately before assertions so TempDir cleans up.
-    let mut restore = fs::metadata(&root_dir).expect("meta").permissions();
-    restore.set_mode(0o755);
-    fs::set_permissions(&root_dir, restore).expect("chmod 0755");
+        state.apply_command(
+            StudioCommand::InspectorBatchSetState(Some("archived".into())),
+            &mut bridge,
+        );
 
-    assert!(
-        state.error_banner.is_some(),
-        "read-only sidecar directory must surface non-blocking error banner"
-    );
-    assert_eq!(
-        bridge
-            .db()
-            .get_asset_detail(id_hero, false, false)
-            .expect("hero")
-            .state
-            .as_deref(),
-        Some("published"),
-        "SQLite SAVEPOINT must roll back so DB stays consistent with disk"
-    );
+        // Restore permissions immediately before assertions so TempDir cleans up.
+        let mut restore = fs::metadata(&root_dir).expect("meta").permissions();
+        restore.set_mode(0o755);
+        fs::set_permissions(&root_dir, restore).expect("chmod 0755");
+
+        assert!(
+            state.error_banner.is_some(),
+            "read-only sidecar directory must surface non-blocking error banner"
+        );
+        assert_eq!(
+            bridge
+                .db()
+                .get_asset_detail(id_hero, false, false)
+                .expect("hero")
+                .state
+                .as_deref(),
+            Some("published"),
+            "SQLite SAVEPOINT must roll back so DB stays consistent with disk"
+        );
+    }
     assert!(
         verify_database(&bridge.paths().database)
             .expect("verify DB")

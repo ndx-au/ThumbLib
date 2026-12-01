@@ -403,7 +403,9 @@ fn reconcile_stack(
 
 /// Determine winner using Most-Recent-Wins `updated_at` with filesystem `mtime` fallback
 /// when an external editor modified sidecar JSON without bumping `updated_at`.
-pub(crate) fn decide_winner(
+///
+/// Public for P05 property/fuzz known-bad controls that seed deliberate tie-breaker violations.
+pub fn decide_winner(
     db_updated_at: DateTime<Utc>,
     sidecar_updated_at: DateTime<Utc>,
     sidecar_mtime: Option<DateTime<Utc>>,

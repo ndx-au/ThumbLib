@@ -18,7 +18,6 @@ name = "tl-gui-bench"
 path = "src/bin/tl-gui-bench.rs"
 
 [dependencies]
-arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
 clap.workspace = true
 craft-dialogs.workspace = true
 craft-keymap.workspace = true
@@ -36,6 +35,12 @@ thiserror.workspace = true
 tl-core.workspace = true
 tl-daemon.workspace = true
 trash = "5"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+arboard = { version = "3.7", default-features = false }
 
 [dev-dependencies]
 sha2.workspace = true

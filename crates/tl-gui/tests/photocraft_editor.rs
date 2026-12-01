@@ -1,3 +1,8 @@
+//! PhotoCraft detection / download / save-back tests.
+//! Mock editor launch uses a POSIX shell script, so the executable end-to-end path is Unix-only.
+
+#![cfg(unix)]
+
 use std::fs;
 use std::io::{Cursor, Read, Write};
 use std::net::TcpListener;

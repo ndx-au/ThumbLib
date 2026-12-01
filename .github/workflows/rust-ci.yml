@@ -5,6 +5,7 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -15,10 +16,14 @@ concurrency:
 
 jobs:
   workspace:
-    # Public repository: use ephemeral GitHub-hosted ubuntu-latest
+    # Public repository: ephemeral GitHub-hosted runners only
     # (ndx-au's self-hosted linux-ci pool is restricted to private repositories).
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -28,13 +33,14 @@ jobs:
         shell: bash
         env:
           RUST_VERSION: "1.95.0"
+          # Cap parallelism for public hosted runners / shared craft-libs builds.
           CARGO_BUILD_JOBS: "4"
           CARGO_NET_GIT_FETCH_WITH_CLI: "true"
         run: |
           set -euo pipefail
-          echo "Running on $RUNNER_NAME ($RUNNER_OS/$RUNNER_ARCH)"
-          df -h "$GITHUB_WORKSPACE"
-          cc --version
+          echo "Running on $RUNNER_NAME ($RUNNER_OS/$RUNNER_ARCH) matrix=${{ matrix.os }}"
+          df -h "$GITHUB_WORKSPACE" || true
+          cc --version || true
           git --version
 
           ci_dir="$GITHUB_WORKSPACE/target/ci"
@@ -55,12 +61,22 @@ jobs:
           "$rustup_bin" run "$RUST_VERSION" rustc --version
           cargo_ci() { "$rustup_bin" run "$RUST_VERSION" cargo "$@"; }
 
-          cargo_ci fmt --all -- --check
+          # rustfmt is OS-independent; run once on Linux to keep the matrix lean.
+          if [[ "${{ matrix.os }}" == "ubuntu-latest" ]]; then
+            cargo_ci fmt --all -- --check
+          fi
+
           cargo_ci clippy --locked --workspace --all-targets -- -D warnings
           cargo_ci test --locked --workspace
 
           core_tree="$(cargo_ci tree --locked -p tl-core)"
           if grep -Ei '(egui|eframe|wgpu|ltreeview)' <<< "$core_tree"; then
             echo "::error::tl-core depends on the GUI stack"
+            exit 1
+          fi
+
+          # Guard: never schedule self-hosted public-repo runners.
+          if grep -Eiq 'linux-ci|ndx-linux|self-hosted' <<< "${{ matrix.os }} $RUNNER_NAME"; then
+            echo "::error::forbidden self-hosted runner label for public repo"
             exit 1
           fi
