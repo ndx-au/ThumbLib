@@ -72,7 +72,29 @@ pub fn is_process_alive(pid: u32) -> bool {
             .status()
             .is_ok_and(|s| s.success())
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        // Avoid FFI: ask tasklist whether the PID is present.
+        let output = std::process::Command::new("tasklist")
+            .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .output();
+        match output {
+            Ok(out) if out.status.success() => {
+                let text = String::from_utf8_lossy(&out.stdout);
+                // Empty/"INFO: No tasks..." means not alive; a CSV row with the PID means alive.
+                text.lines().any(|line| {
+                    let trimmed = line.trim();
+                    !trimmed.is_empty()
+                        && !trimmed.starts_with("INFO:")
+                        && trimmed.contains(&format!("\",\"{pid}\""))
+                })
+            }
+            _ => false,
+        }
+    }
+    #[cfg(all(not(unix), not(windows)))]
     {
         let _ = pid;
         false

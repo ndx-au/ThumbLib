@@ -26,8 +26,12 @@ fn tl_bin() -> PathBuf {
     let target_root = std::env::var_os("CARGO_TARGET_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target"));
+    #[cfg(windows)]
+    const BIN_NAME: &str = "tl.exe";
+    #[cfg(not(windows))]
+    const BIN_NAME: &str = "tl";
     for profile in ["debug", "release"] {
-        let candidate = target_root.join(profile).join("tl");
+        let candidate = target_root.join(profile).join(BIN_NAME);
         if candidate.exists() {
             return candidate;
         }
@@ -70,20 +74,31 @@ fn start_os_daemon(cfg: &Path, tl: &Path) -> (u32, String, String) {
     (pid, bind, token)
 }
 
-fn sigkill_pid(pid: u32) {
-    let status = Command::new("kill")
-        .args(["-KILL", &pid.to_string()])
-        .status()
-        .expect("kill -KILL");
-    assert!(status.success(), "kill -KILL {pid} failed");
-    let deadline = Instant::now() + Duration::from_secs(3);
+fn force_kill_pid(pid: u32) {
+    #[cfg(unix)]
+    {
+        let status = Command::new("kill")
+            .args(["-KILL", &pid.to_string()])
+            .status()
+            .expect("kill -KILL");
+        assert!(status.success(), "kill -KILL {pid} failed");
+    }
+    #[cfg(windows)]
+    {
+        let status = Command::new("taskkill")
+            .args(["/F", "/PID", &pid.to_string()])
+            .status()
+            .expect("taskkill /F");
+        assert!(status.success(), "taskkill /F /PID {pid} failed");
+    }
+    let deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < deadline {
         if !is_process_alive(pid) {
             return;
         }
         std::thread::sleep(Duration::from_millis(25));
     }
-    panic!("daemon pid {pid} still alive after SIGKILL");
+    panic!("daemon pid {pid} still alive after forced kill");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -185,7 +200,7 @@ async fn gui_attaches_to_daemon_receives_sse_under_500ms_and_recovers_after_rest
     // 4. Known-bad control: SIGKILL daemon #1 abruptly -> GUI transitions cleanly to
     //    DaemonDisconnected without panicking or losing UI selection state.
     //    Leaves a stale daemon.pid / socket for restart recovery to clean up.
-    sigkill_pid(pid1);
+    force_kill_pid(pid1);
     assert!(
         paths.daemon_pid.exists(),
         "SIGKILL must leave a stale daemon.pid for recovery to exercise"

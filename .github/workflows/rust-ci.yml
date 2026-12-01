@@ -23,7 +23,9 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    # Windows craft-libs + egui/wgpu builds are slow on hosted runners; allow headroom
+    # beyond the previous 90m hang/cancel observed on windows-latest.
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -34,7 +36,8 @@ jobs:
         env:
           RUST_VERSION: "1.95.0"
           # Cap parallelism for public hosted runners / shared craft-libs builds.
-          CARGO_BUILD_JOBS: "4"
+          # Windows runners thrash harder; keep jobs lower there.
+          CARGO_BUILD_JOBS: ${{ matrix.os == 'windows-latest' && '2' || '4' }}
           CARGO_NET_GIT_FETCH_WITH_CLI: "true"
         run: |
           set -euo pipefail
@@ -67,7 +70,12 @@ jobs:
           fi
 
           cargo_ci clippy --locked --workspace --all-targets -- -D warnings
-          cargo_ci test --locked --workspace
+          # Windows: serialize tests to avoid daemon/port races across packages.
+          if [[ "${{ matrix.os }}" == "windows-latest" ]]; then
+            cargo_ci test --locked --workspace -- --test-threads=1
+          else
+            cargo_ci test --locked --workspace
+          fi
 
           core_tree="$(cargo_ci tree --locked -p tl-core)"
           if grep -Ei '(egui|eframe|wgpu|ltreeview)' <<< "$core_tree"; then
