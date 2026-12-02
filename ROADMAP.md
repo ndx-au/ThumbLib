@@ -280,7 +280,20 @@ Use the existing engine and CLI/MCP contracts as the base. Broad asset-manager p
   3. **Read and dependency budgets.** Preview reads reject oversized sources and treat oversized cache artifacts as misses before unbounded allocation. Lockfile checks flag affected bundled SQLite versions, with WAL and shadow backup/recovery passing on a supported Linux host. Known-bad controls exercise an oversized artifact and the pre-pivot lockfile through the same verifier.
   4. **Independent exit review.** A reviewer reruns the above and the locked Rust 1.95 workspace format, Clippy and test gates, including the previously stalled MCP integration. Record commands, tested revision, control results and host details.
 - **External qualification:** GitHub-hosted Linux CI. Native Windows diagnostics remain assigned to [#33](https://github.com/ndx-au/ThumbLib/issues/33).
-- **Workslice mappings:** Compose at phase entry.
+- **Workslice mappings:**
+
+  | Slice ID | Issue | Dependencies | Assigned Gates / Role |
+  | --- | --- | --- | --- |
+  | `P06-S01` | [#38 — Preserve stack sidecars when normalized destinations collide](https://github.com/ndx-au/ThumbLib/issues/38) | None | Gate 1 — Collision rejection and rebuild parity |
+  | `P06-S02` | [#39 — Recover interrupted cross-folder stack and metadata writes](https://github.com/ndx-au/ThumbLib/issues/39) | `P06-S01` ([#38](https://github.com/ndx-au/ThumbLib/issues/38)) | Gate 1 — Interrupted cross-folder and ordinary metadata recovery |
+  | `P06-S03` | [#40 — Bound concurrent MCP daemon proxy work](https://github.com/ndx-au/ThumbLib/issues/40) | None | Gate 2 — Bounded MCP proxy and both transports |
+  | `P06-S04` | [#41 — Enforce Linux daemon lifecycle deadlines and cleanup](https://github.com/ndx-au/ThumbLib/issues/41) | None | Gate 2 — Linux daemon lifecycle, authentication and cleanup |
+  | `P06-S05` | [#42 — Route active-daemon metadata writes through its coordinator](https://github.com/ndx-au/ThumbLib/issues/42) | `P06-S02` ([#39](https://github.com/ndx-au/ThumbLib/issues/39)), `P06-S03` ([#40](https://github.com/ndx-au/ThumbLib/issues/40)), `P06-S04` ([#41](https://github.com/ndx-au/ThumbLib/issues/41)) | Gate 2 — Coordinator routing and durable concurrent mutations |
+  | `P06-S06` | [#43 — Bound source and disk cache preview reads](https://github.com/ndx-au/ThumbLib/issues/43) | None | Gate 3 — Bounded source and cache reads |
+  | `P06-S07` | [#44 — Patch bundled SQLite and verify WAL and shadow compatibility](https://github.com/ndx-au/ThumbLib/issues/44) | None | Gate 3 — Patched bundled SQLite and WAL/shadow recovery |
+  | `P06-S08` | [#45 — Run independent P06 integrated gate review](https://github.com/ndx-au/ThumbLib/issues/45) | `P06-S01` ([#38](https://github.com/ndx-au/ThumbLib/issues/38)), `P06-S02` ([#39](https://github.com/ndx-au/ThumbLib/issues/39)), `P06-S03` ([#40](https://github.com/ndx-au/ThumbLib/issues/40)), `P06-S04` ([#41](https://github.com/ndx-au/ThumbLib/issues/41)), `P06-S05` ([#42](https://github.com/ndx-au/ThumbLib/issues/42)), `P06-S06` ([#43](https://github.com/ndx-au/ThumbLib/issues/43)), `P06-S07` ([#44](https://github.com/ndx-au/ThumbLib/issues/44)) | Gate 4 — Independent integrated review and hosted Linux CI |
+
+  Start with `P06-S01`. The pre-pivot MCP integration stall is an independent baseline issue owned by `P06-S03`. When it prevents a workspace test from finishing, record the targeted evidence and repeat the locked workspace checks after the MCP fix. Keep issues open until their required verification passes.
 
 ### P07 — Linux Thumbnail Variant Pilot
 

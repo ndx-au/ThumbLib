@@ -3,8 +3,8 @@
   "repository": "ndx-au/ThumbLib",
   "default_branch": "main",
   "roadmap_path": "ROADMAP.md",
-  "roadmap_sha256": "f94a4f302eee962df849bdd0df2b9a78e86cbb1df119f8e07812b06169f645c8",
-  "reconciled_at_utc": "2026-12-02T03:03:49Z",
+  "roadmap_sha256": "45c66b985c0fa72d6bac14c795eeb8e25848d7130e7ec95dc803c1a2caf8a60a",
+  "reconciled_at_utc": "2026-12-02T03:07:16Z",
   "fetch_complete": true,
   "anomalies": {
     "missing_mappings": [],
@@ -951,11 +951,172 @@
       "phase_id": "P06",
       "milestone_id": "M4",
       "title": "Reliable Sidecar Recovery and Local Automation",
-      "status": "unplanned",
+      "status": "in_progress",
       "complete": false,
-      "required_slices": [],
-      "slices": [],
-      "phase_exit_evidence_links": []
+      "required_slices": [
+        "P06-S01",
+        "P06-S02",
+        "P06-S03",
+        "P06-S04",
+        "P06-S05",
+        "P06-S06",
+        "P06-S07",
+        "P06-S08"
+      ],
+      "slices": [
+        {
+          "slice_id": "P06-S01",
+          "issue_number": 38,
+          "issue_url": "https://github.com/ndx-au/ThumbLib/issues/38",
+          "title": "[P06-S01] Preserve stack sidecars when normalized destinations collide",
+          "dependencies": [],
+          "assigned_gates": [
+            "Gate 1 — Collision rejection and rebuild parity"
+          ],
+          "evidence_links": [],
+          "blocking_evidence_links": [],
+          "flags": [],
+          "observed_state": "OPEN",
+          "state_reason": null,
+          "updated_at": "2026-12-02T03:06:13Z",
+          "comment_count": 0
+        },
+        {
+          "slice_id": "P06-S02",
+          "issue_number": 39,
+          "issue_url": "https://github.com/ndx-au/ThumbLib/issues/39",
+          "title": "[P06-S02] Recover interrupted cross-folder stack and metadata writes",
+          "dependencies": [
+            "P06-S01"
+          ],
+          "assigned_gates": [
+            "Gate 1 — Interrupted cross-folder and ordinary metadata recovery"
+          ],
+          "evidence_links": [],
+          "blocking_evidence_links": [],
+          "flags": [],
+          "observed_state": "OPEN",
+          "state_reason": null,
+          "updated_at": "2026-12-02T03:06:16Z",
+          "comment_count": 0
+        },
+        {
+          "slice_id": "P06-S03",
+          "issue_number": 40,
+          "issue_url": "https://github.com/ndx-au/ThumbLib/issues/40",
+          "title": "[P06-S03] Bound concurrent MCP daemon proxy work",
+          "dependencies": [],
+          "assigned_gates": [
+            "Gate 2 — Bounded MCP proxy and both transports"
+          ],
+          "evidence_links": [],
+          "blocking_evidence_links": [],
+          "flags": [],
+          "observed_state": "OPEN",
+          "state_reason": null,
+          "updated_at": "2026-12-02T03:06:19Z",
+          "comment_count": 0
+        },
+        {
+          "slice_id": "P06-S04",
+          "issue_number": 41,
+          "issue_url": "https://github.com/ndx-au/ThumbLib/issues/41",
+          "title": "[P06-S04] Enforce Linux daemon lifecycle deadlines and cleanup",
+          "dependencies": [],
+          "assigned_gates": [
+            "Gate 2 — Linux daemon lifecycle, authentication and cleanup"
+          ],
+          "evidence_links": [],
+          "blocking_evidence_links": [],
+          "flags": [],
+          "observed_state": "OPEN",
+          "state_reason": null,
+          "updated_at": "2026-12-02T03:06:21Z",
+          "comment_count": 0
+        },
+        {
+          "slice_id": "P06-S05",
+          "issue_number": 42,
+          "issue_url": "https://github.com/ndx-au/ThumbLib/issues/42",
+          "title": "[P06-S05] Route active-daemon metadata writes through its coordinator",
+          "dependencies": [
+            "P06-S02",
+            "P06-S03",
+            "P06-S04"
+          ],
+          "assigned_gates": [
+            "Gate 2 — Coordinator routing and durable concurrent mutations"
+          ],
+          "evidence_links": [],
+          "blocking_evidence_links": [],
+          "flags": [],
+          "observed_state": "OPEN",
+          "state_reason": null,
+          "updated_at": "2026-12-02T03:06:24Z",
+          "comment_count": 0
+        },
+        {
+          "slice_id": "P06-S06",
+          "issue_number": 43,
+          "issue_url": "https://github.com/ndx-au/ThumbLib/issues/43",
+          "title": "[P06-S06] Bound source and disk cache preview reads",
+          "dependencies": [],
+          "assigned_gates": [
+            "Gate 3 — Bounded source and cache reads"
+          ],
+          "evidence_links": [],
+          "blocking_evidence_links": [],
+          "flags": [],
+          "observed_state": "OPEN",
+          "state_reason": null,
+          "updated_at": "2026-12-02T03:06:28Z",
+          "comment_count": 0
+        },
+        {
+          "slice_id": "P06-S07",
+          "issue_number": 44,
+          "issue_url": "https://github.com/ndx-au/ThumbLib/issues/44",
+          "title": "[P06-S07] Patch bundled SQLite and verify WAL and shadow compatibility",
+          "dependencies": [],
+          "assigned_gates": [
+            "Gate 3 — Patched bundled SQLite and WAL/shadow recovery"
+          ],
+          "evidence_links": [],
+          "blocking_evidence_links": [],
+          "flags": [],
+          "observed_state": "OPEN",
+          "state_reason": null,
+          "updated_at": "2026-12-02T03:06:31Z",
+          "comment_count": 0
+        },
+        {
+          "slice_id": "P06-S08",
+          "issue_number": 45,
+          "issue_url": "https://github.com/ndx-au/ThumbLib/issues/45",
+          "title": "[P06-S08] Run independent P06 integrated gate review",
+          "dependencies": [
+            "P06-S01",
+            "P06-S02",
+            "P06-S03",
+            "P06-S04",
+            "P06-S05",
+            "P06-S06",
+            "P06-S07"
+          ],
+          "assigned_gates": [
+            "Gate 4 — Independent integrated review and hosted Linux CI"
+          ],
+          "evidence_links": [],
+          "blocking_evidence_links": [],
+          "flags": [],
+          "observed_state": "OPEN",
+          "state_reason": null,
+          "updated_at": "2026-12-02T03:06:34Z",
+          "comment_count": 0
+        }
+      ],
+      "phase_exit_evidence_links": [],
+      "predecessor_caveat": "P02 native Wayland/X11 remains open (#19/#20) and P05 GA is deferred. Neither prevents implementation and Linux verification of P06."
     },
     {
       "phase_id": "P07",
