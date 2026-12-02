@@ -57,6 +57,7 @@ opt-level = 1
   - Grid tier (`<= 512 px` long edge): `<blake3>_grid.webp`
   - Medium / quick-view / agent tier (`<= 1280 px` long edge): `<blake3>_medium.webp`
 - Persistence: WebP bytes are written via `craft_atomic::atomic_write` (temp file → fsync → rename) so partial/corrupt files are never visible.
+- Read budgets: Check the size on the opened handle and cap reads at the byte budget plus one probe byte. Source decoding and preview-only hashing use the 64 MiB source budget. A WebP cache artifact may use at most eight bytes per pixel at its tier’s maximum square dimensions plus 64 KiB of framing headroom (2,162,688 bytes for grid and 13,172,736 bytes for medium). Enforce the tier’s dimension limit before decoding the cache file. Regenerate unreadable or over-budget artifacts from a valid source. Consumers use the encoded bytes returned by the cache.
 - Eviction: `DiskPreviewCache` tracks per-entry size and monotonic access sequence (seeded by `mtime` on startup) and evicts least-recently-used entries whenever `total_bytes > config.cache.quota_bytes` (default `2,000,000,000` bytes; configurable down to KB/MB for tests).
 
 ### 4. GUI Worker Pool

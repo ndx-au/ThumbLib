@@ -14,7 +14,7 @@ use tl_core::ops::{
     ConvertFormat, ConvertRequest, CropRequest, OutputMode, ResampleFilter, ResizePreset,
     ResizeRequest, SystemTrash, op_convert, op_crop, op_resize,
 };
-use tl_core::preview::{DiskPreviewCache, PreviewTier, hash_file_blake3};
+use tl_core::preview::{DiskPreviewCache, PreviewTier, hash_preview_source};
 use tl_core::stacks::{
     add_to_stack, create_stack, remove_from_stack, set_stack_cover, write_through_asset,
 };
@@ -287,20 +287,19 @@ impl McpBackend {
                     })
                     .await?;
                 // Prefer sync disk cache path to avoid nesting runtimes from tool handlers.
-                let hash = source.1.unwrap_or_else(|| {
-                    hash_file_blake3(&source.0).unwrap_or_else(|_| "unknown".into())
-                });
+                let hash = match source.1 {
+                    Some(hash) => hash,
+                    None => hash_preview_source(&source.0)?,
+                };
                 let cached =
                     coord
                         .preview_cache()
                         .get_or_generate(&source.0, &hash, preview_tier)?;
-                let bytes = fs::read(&cached.path)
-                    .map_err(|err| DaemonError::io(cached.path.clone(), err))?;
                 Ok(preview_payload(
                     &asset_id,
                     &tier_label,
                     &cached.path,
-                    &bytes,
+                    &cached.encoded_webp,
                     cached.decoded.width,
                     cached.decoded.height,
                     cached.cache_hit,
@@ -328,27 +327,25 @@ impl McpBackend {
                 let guard = lock_local(local)?;
                 let id = guard.db.resolve_asset_id(&asset_id)?;
                 let detail = guard.db.get_asset_detail(id, false, false)?;
-                let hash = detail
+                let hash = match detail
                     .renditions
                     .iter()
                     .find(|r| r.is_primary)
                     .or_else(|| detail.renditions.first())
-                    .map(|r| r.blake3.as_hex().to_owned())
-                    .unwrap_or_else(|| {
-                        hash_file_blake3(&detail.primary_path).unwrap_or_else(|_| "unknown".into())
-                    });
+                {
+                    Some(rendition) => rendition.blake3.as_hex().to_owned(),
+                    None => hash_preview_source(&detail.primary_path)?,
+                };
                 let cached = guard.preview_cache.get_or_generate(
                     &detail.primary_path,
                     &hash,
                     preview_tier,
                 )?;
-                let bytes = fs::read(&cached.path)
-                    .map_err(|err| DaemonError::io(cached.path.clone(), err))?;
                 Ok(preview_payload(
                     &asset_id,
                     &tier_label,
                     &cached.path,
-                    &bytes,
+                    &cached.encoded_webp,
                     cached.decoded.width,
                     cached.decoded.height,
                     cached.cache_hit,

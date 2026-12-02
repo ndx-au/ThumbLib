@@ -7,8 +7,8 @@ use flate2::write::GzEncoder;
 use image::{DynamicImage, ImageFormat, Rgba, RgbaImage};
 use tempfile::TempDir;
 use tl_core::preview::{
-    DiskPreviewCache, GRID_PREVIEW_MAX_EDGE, MEDIUM_PREVIEW_MAX_EDGE, PreviewError, PreviewTier,
-    decode_bounded_rgba,
+    DiskPreviewCache, GRID_PREVIEW_MAX_EDGE, MAX_PREVIEW_SOURCE_BYTES, MEDIUM_PREVIEW_MAX_EDGE,
+    PreviewError, PreviewTier, decode_bounded_rgba, hash_preview_source,
 };
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
@@ -428,4 +428,83 @@ fn known_bad_controls_reject_hostile_corrupt_polyglot_and_bomb_inputs_without_pa
         decode_bounded_rgba(&huge_path, Some(512)).is_err(),
         "30000x30000 PNG header bomb must be rejected"
     );
+}
+
+#[test]
+fn oversized_preview_inputs_are_rejected_and_cache_artifacts_regenerated() {
+    let tmp = tl_core::test_support::disk_tempdir().expect("disk tempdir");
+    let source = write_raster_fixture(tmp.path(), "valid.png", ImageFormat::Png, 64, 32);
+    let oversized = tmp.path().join("oversized.png");
+    fs::File::create(&oversized)
+        .expect("create source fixture")
+        .set_len(MAX_PREVIEW_SOURCE_BYTES + 1)
+        .expect("extend source fixture");
+    let expected_size = MAX_PREVIEW_SOURCE_BYTES + 1;
+    assert!(matches!(
+        decode_bounded_rgba(&oversized, None),
+        Err(PreviewError::FileTooLarge { bytes }) if bytes == expected_size
+    ));
+    assert!(matches!(
+        hash_preview_source(&oversized),
+        Err(PreviewError::FileTooLarge { bytes }) if bytes == expected_size
+    ));
+
+    let tier = PreviewTier::Grid;
+    let cache = DiskPreviewCache::new(tmp.path().join("previews"), 16 * 1024 * 1024);
+    let initial = cache
+        .get_or_generate_for_path(&source, tier)
+        .expect("generate");
+    assert!(!initial.cache_hit);
+    assert_eq!(
+        initial.encoded_webp,
+        fs::read(&initial.path).expect("stored preview")
+    );
+    let hit = cache.get_or_generate_for_path(&source, tier).expect("hit");
+    assert!(hit.cache_hit);
+    assert_eq!(hit.encoded_webp, initial.encoded_webp);
+
+    // Keep a valid WebP prefix to expose the old whole-file read on an otherwise readable artifact.
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&initial.path)
+        .expect("open cache fixture")
+        .set_len(tier.max_encoded_bytes() + 1)
+        .expect("extend cache fixture");
+
+    let regenerated = cache
+        .get_or_generate_for_path(&source, tier)
+        .expect("regenerate");
+    assert!(
+        !regenerated.cache_hit,
+        "oversized WebP must be a cache miss"
+    );
+    assert_eq!(regenerated.decoded, initial.decoded);
+    assert_eq!(regenerated.encoded_webp, initial.encoded_webp);
+    assert_eq!(
+        fs::metadata(&regenerated.path)
+            .expect("regenerated preview")
+            .len(),
+        initial.bytes_on_disk
+    );
+    assert!(
+        cache
+            .get_or_generate_for_path(&source, tier)
+            .expect("hit after regeneration")
+            .cache_hit
+    );
+
+    // A valid, byte-small WebP is still a miss when its dimensions exceed the tier.
+    let beyond_tier = write_raster_fixture(
+        tmp.path(),
+        "wide.webp",
+        ImageFormat::WebP,
+        tier.max_edge() + 1,
+        1,
+    );
+    fs::copy(&beyond_tier, &initial.path).expect("replace cache with wide preview fixture");
+    let resized_cache = cache
+        .get_or_generate_for_path(&source, tier)
+        .expect("replace wide entry");
+    assert!(!resized_cache.cache_hit);
+    assert_eq!(resized_cache.decoded, initial.decoded);
 }

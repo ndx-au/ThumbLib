@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use tl_core::config::{AppConfig, AppPaths};
-use tl_core::preview::{DiskPreviewCache, PreviewTier, hash_file_blake3};
+use tl_core::preview::{DiskPreviewCache, PreviewTier, hash_file_blake3, hash_preview_source};
 use tl_core::storage::{LibraryDb, ShadowBackupReport, shadow_backup, verify_database};
 use tl_core::watcher::{
     DirtyShadowScheduler, LibraryWatcher, PendingSidecarConflict, WatchBatch, WriteSuppressor,
@@ -416,14 +416,12 @@ impl DbCoordinator {
         tokio::task::spawn_blocking(move || {
             let hash = match blake3_hex {
                 Some(h) if !h.is_empty() => h,
-                _ => hash_file_blake3(&source_path)?,
+                _ => hash_preview_source(&source_path)?,
             };
             let cached = cache.get_or_generate(&source_path, &hash, tier)?;
-            let bytes =
-                std::fs::read(&cached.path).map_err(|err| DaemonError::io(&cached.path, err))?;
             Ok((
                 cached.path,
-                bytes,
+                cached.encoded_webp,
                 cached.decoded.width,
                 cached.decoded.height,
                 cached.cache_hit,

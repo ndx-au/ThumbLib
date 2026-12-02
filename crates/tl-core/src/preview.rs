@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::io::Cursor;
+use std::io::{self, Cursor, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::UNIX_EPOCH;
@@ -50,6 +50,12 @@ impl PreviewTier {
             Self::Grid => GRID_PREVIEW_MAX_EDGE,
             Self::Medium => MEDIUM_PREVIEW_MAX_EDGE,
         }
+    }
+
+    /// Encoded WebP limit for this tier, including headroom over raw RGBA8 and framing.
+    pub const fn max_encoded_bytes(self) -> u64 {
+        let edge = self.max_edge() as u64;
+        edge * edge * 8 + 64 * 1024
     }
 
     pub const fn suffix(self) -> &'static str {
@@ -116,6 +122,8 @@ pub struct DecodedRgba {
 pub struct CachedDiskPreview {
     pub path: PathBuf,
     pub decoded: DecodedRgba,
+    /// WebP bytes used for this result, from the bounded read or fresh encode.
+    pub encoded_webp: Vec<u8>,
     pub cache_hit: bool,
     pub bytes_on_disk: u64,
 }
@@ -151,6 +159,50 @@ pub fn hash_file_blake3(path: &Path) -> Result<String, PreviewError> {
     Ok(hasher.finalize().to_hex().to_string())
 }
 
+/// Hash a preview source without reading through an oversized file.
+pub fn hash_preview_source(path: &Path) -> Result<String, PreviewError> {
+    let mut hasher = blake3::Hasher::new();
+    copy_preview_file(path, MAX_PREVIEW_SOURCE_BYTES, &mut hasher)?;
+    Ok(hasher.finalize().to_hex().to_string())
+}
+
+fn copy_preview_file(path: &Path, max_bytes: u64, output: impl Write) -> Result<(), PreviewError> {
+    let io_error = |error: io::Error| PreviewError::Io {
+        path: path.to_owned(),
+        message: error.to_string(),
+    };
+    let file = fs::File::open(path).map_err(io_error)?;
+    check_preview_file_size(file.metadata().map_err(io_error)?.len(), max_bytes)?;
+    let bytes = copy_with_size_probe(file, output, max_bytes).map_err(io_error)?;
+    check_preview_file_size(bytes, max_bytes)
+}
+
+fn check_preview_file_size(bytes: u64, max_bytes: u64) -> Result<(), PreviewError> {
+    if bytes <= max_bytes {
+        return Ok(());
+    }
+    if max_bytes == MAX_PREVIEW_SOURCE_BYTES {
+        return Err(PreviewError::FileTooLarge { bytes });
+    }
+    Err(PreviewError::BudgetExceeded(format!(
+        "cached preview exceeds {max_bytes} byte budget ({bytes} bytes)"
+    )))
+}
+
+/// Copy at most the budget and read one extra byte to detect growth without storing it.
+fn copy_with_size_probe(
+    mut input: impl Read,
+    mut output: impl Write,
+    max_bytes: u64,
+) -> io::Result<u64> {
+    let copied = io::copy(&mut input.by_ref().take(max_bytes), &mut output)?;
+    if copied < max_bytes {
+        return Ok(copied);
+    }
+    let extra = io::copy(&mut input.take(1), &mut io::sink())?;
+    Ok(copied + extra)
+}
+
 /// Decode any supported ThumbLib format (Common Raster, Modern Web/HDR, Vector SVG/SVGZ,
 /// or Layered `.pcraft`/`.psd`/`.kra`/`.af`) into straight RGBA8 with strict file-size,
 /// pixel-dimension, decompression, and memory budgets. Never panics on corrupt or hostile inputs.
@@ -158,28 +210,10 @@ pub fn decode_bounded_rgba(
     path: &Path,
     max_edge: Option<u32>,
 ) -> Result<DecodedRgba, PreviewError> {
-    let meta = fs::metadata(path).map_err(|e| PreviewError::Io {
-        path: path.to_owned(),
-        message: e.to_string(),
-    })?;
-    if meta.len() == 0 {
-        return Err(PreviewError::Decode("empty (0-byte) image file".to_owned()));
-    }
-    if meta.len() > MAX_PREVIEW_SOURCE_BYTES {
-        return Err(PreviewError::FileTooLarge { bytes: meta.len() });
-    }
-
-    let bytes = fs::read(path).map_err(|e| PreviewError::Io {
-        path: path.to_owned(),
-        message: e.to_string(),
-    })?;
+    let mut bytes = Vec::new();
+    copy_preview_file(path, MAX_PREVIEW_SOURCE_BYTES, &mut bytes)?;
     if bytes.is_empty() {
         return Err(PreviewError::Decode("empty (0-byte) image file".to_owned()));
-    }
-    if bytes.len() as u64 > MAX_PREVIEW_SOURCE_BYTES {
-        return Err(PreviewError::FileTooLarge {
-            bytes: bytes.len() as u64,
-        });
     }
 
     let format = path
@@ -225,7 +259,7 @@ pub fn decode_bounded_rgba_bytes(
             | RenditionFormat::Tga
             | RenditionFormat::Ico
             | RenditionFormat::Webp,
-        ) => decode_raster_bytes(bytes, format_hint)?,
+        ) => decode_raster_bytes(bytes, format_hint, MAX_PREVIEW_DIMENSION)?,
         None => decode_sniffed_bytes(bytes, max_edge)?,
     };
 
@@ -255,12 +289,13 @@ fn decode_sniffed_bytes(bytes: &[u8], max_edge: Option<u32>) -> Result<DecodedRg
     if bytes.starts_with(&[0x1F, 0x8B]) || bytes.trim_ascii_start().starts_with(b"<svg") {
         return decode_svg_bounded(bytes, max_edge);
     }
-    decode_raster_bytes(bytes, None)
+    decode_raster_bytes(bytes, None, MAX_PREVIEW_DIMENSION)
 }
 
 fn decode_raster_bytes(
     bytes: &[u8],
     format_hint: Option<RenditionFormat>,
+    max_edge: u32,
 ) -> Result<DecodedRgba, PreviewError> {
     let reader = if let Some(fmt) = format_hint.and_then(to_image_format) {
         // Verify guessed format agrees with magic bytes when possible to reject polyglots.
@@ -282,7 +317,7 @@ fn decode_raster_bytes(
     };
 
     let mut dim_reader = reader;
-    dim_reader.limits(strict_image_limits());
+    dim_reader.limits(strict_image_limits(max_edge));
     let (w, h) = dim_reader
         .into_dimensions()
         .map_err(|e| PreviewError::Decode(e.to_string()))?;
@@ -295,7 +330,7 @@ fn decode_raster_bytes(
             .with_guessed_format()
             .map_err(|e| PreviewError::Decode(e.to_string()))?
     };
-    decode_reader.limits(strict_image_limits());
+    decode_reader.limits(strict_image_limits(max_edge));
 
     let img = decode_reader
         .decode()
@@ -308,10 +343,10 @@ fn decode_raster_bytes(
     })
 }
 
-fn strict_image_limits() -> Limits {
+fn strict_image_limits(max_edge: u32) -> Limits {
     let mut limits = Limits::default();
-    limits.max_image_width = Some(MAX_PREVIEW_DIMENSION);
-    limits.max_image_height = Some(MAX_PREVIEW_DIMENSION);
+    limits.max_image_width = Some(max_edge);
+    limits.max_image_height = Some(max_edge);
     limits.max_alloc = Some(MAX_PREVIEW_ALLOC_BYTES);
     limits
 }
@@ -560,7 +595,7 @@ fn decode_pcraft_bounded(bytes: &[u8]) -> Result<DecodedRgba, PreviewError> {
                 "PhotoCraft (.pcraft) document contains no embedded preview".to_owned(),
             )
         })?;
-    decode_raster_bytes(&rendition.bytes, None)
+    decode_raster_bytes(&rendition.bytes, None, MAX_PREVIEW_DIMENSION)
 }
 
 fn decode_psd_bounded(bytes: &[u8]) -> Result<DecodedRgba, PreviewError> {
@@ -596,14 +631,22 @@ fn decode_kra_bounded(bytes: &[u8]) -> Result<DecodedRgba, PreviewError> {
                 )
             })?,
     };
-    decode_raster_bytes(&png_bytes, Some(RenditionFormat::Png))
+    decode_raster_bytes(
+        &png_bytes,
+        Some(RenditionFormat::Png),
+        MAX_PREVIEW_DIMENSION,
+    )
 }
 
 fn decode_affinity_bounded(bytes: &[u8]) -> Result<DecodedRgba, PreviewError> {
     let preview = craft_affinity::preview(bytes)
         .map_err(|e| PreviewError::Decode(format!("Affinity (.af): {e}")))?;
     validate_dimensions(preview.width, preview.height)?;
-    decode_raster_bytes(preview.png, Some(RenditionFormat::Png))
+    decode_raster_bytes(
+        preview.png,
+        Some(RenditionFormat::Png),
+        MAX_PREVIEW_DIMENSION,
+    )
 }
 
 fn resize_if_needed(decoded: DecodedRgba, max_edge: Option<u32>) -> DecodedRgba {
@@ -782,8 +825,11 @@ impl DiskPreviewCache {
         tier: PreviewTier,
     ) -> Result<CachedDiskPreview, PreviewError> {
         let target = self.cache_path(blake3_hex, tier);
-        if let Ok(cached_bytes) = fs::read(&target)
-            && let Ok(decoded) = decode_raster_bytes(&cached_bytes, Some(RenditionFormat::Webp))
+        let max_bytes = tier.max_encoded_bytes();
+        let mut cached_bytes = Vec::new();
+        if copy_preview_file(&target, max_bytes, &mut cached_bytes).is_ok()
+            && let Ok(decoded) =
+                decode_raster_bytes(&cached_bytes, Some(RenditionFormat::Webp), tier.max_edge())
         {
             let size = cached_bytes.len() as u64;
             if let Ok(mut guard) = self.index.lock() {
@@ -792,13 +838,17 @@ impl DiskPreviewCache {
             return Ok(CachedDiskPreview {
                 path: target,
                 decoded,
+                encoded_webp: cached_bytes,
                 cache_hit: true,
                 bytes_on_disk: size,
             });
         }
 
+        drop(cached_bytes);
         let decoded = decode_bounded_rgba(source_path, Some(tier.max_edge()))?;
         let webp_bytes = encode_webp_bytes(&decoded)?;
+        let size = webp_bytes.len() as u64;
+        check_preview_file_size(size, max_bytes)?;
 
         fs::create_dir_all(&self.dir).map_err(|e| PreviewError::Io {
             path: self.dir.clone(),
@@ -809,7 +859,6 @@ impl DiskPreviewCache {
             message: e.to_string(),
         })?;
 
-        let size = webp_bytes.len() as u64;
         if let Ok(mut guard) = self.index.lock() {
             guard.record_access(target.clone(), size);
             guard.evict_over_quota(self.quota_bytes, Some(&target));
@@ -818,6 +867,7 @@ impl DiskPreviewCache {
         Ok(CachedDiskPreview {
             path: target,
             decoded,
+            encoded_webp: webp_bytes,
             cache_hit: false,
             bytes_on_disk: size,
         })
@@ -829,7 +879,30 @@ impl DiskPreviewCache {
         source_path: &Path,
         tier: PreviewTier,
     ) -> Result<CachedDiskPreview, PreviewError> {
-        let hash = hash_file_blake3(source_path)?;
+        let hash = hash_preview_source(source_path)?;
         self.get_or_generate(source_path, &hash, tier)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::copy_with_size_probe;
+    use std::io::Cursor;
+
+    #[test]
+    fn preview_copy_stores_only_the_budget_and_probes_one_extra_byte() {
+        for (input, expected_count, expected_stored) in [
+            (b"ab".as_slice(), 2, b"ab".as_slice()),
+            (b"abc".as_slice(), 3, b"abc".as_slice()),
+            (b"abcdef".as_slice(), 4, b"abc".as_slice()),
+        ] {
+            let mut reader = Cursor::new(input);
+            let mut output = Vec::new();
+
+            let count = copy_with_size_probe(&mut reader, &mut output, 3).expect("read");
+            assert_eq!(count, expected_count);
+            assert_eq!(reader.position(), expected_count);
+            assert_eq!(output, expected_stored);
+        }
     }
 }
