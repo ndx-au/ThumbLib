@@ -143,6 +143,20 @@ impl Sidecar {
         self.publish(path, craft_atomic::write_new)
     }
 
+    /// Publish previously validated, timestamped journal bytes without changing note or stack identity.
+    pub(crate) fn publish_encoded(
+        &self, path: &Path, bytes: &[u8], create: bool,
+    ) -> Result<(), SidecarError> {
+        self.validate_destination(path)?;
+        check_regular_file(path, true)?;
+        let result = if create {
+            craft_atomic::write_new(path, bytes)
+        } else {
+            craft_atomic::atomic_write(path, bytes)
+        };
+        result.map_err(|source| SidecarError::io(path, source))
+    }
+
     fn validate_destination(&self, path: &Path) -> Result<(), SidecarError> {
         let suffix = match self {
             Self::Asset(_) => "tl.json",
@@ -189,7 +203,7 @@ impl Sidecar {
         }
     }
 
-    fn updated_at_mut(&mut self) -> &mut DateTime<Utc> {
+    pub(crate) fn updated_at_mut(&mut self) -> &mut DateTime<Utc> {
         match self {
             Self::Asset(asset) => &mut asset.updated_at,
             Self::Stack(stack) => &mut stack.updated_at,

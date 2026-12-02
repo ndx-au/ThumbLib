@@ -1,6 +1,7 @@
 //! SQLite WAL persistence, FTS5 search, rolling shadow backups, and sidecar rebuild.
 
 pub mod backup;
+pub mod metadata;
 pub mod query;
 pub mod repo;
 pub mod schema;
@@ -71,6 +72,8 @@ pub enum StorageError {
     ShadowNotFound { slot: u8, path: PathBuf },
     #[error("not found: {entity} {id}")]
     NotFound { entity: &'static str, id: String },
+    #[error("metadata publication pending: {reason}. Run `tl db recover-metadata` after fixing the cause")]
+    PendingMetadata { reason: String },
     #[error("invalid argument: {0}")]
     InvalidArgument(String),
     #[error("invalid database row data: {0}")]
@@ -93,6 +96,7 @@ impl StorageError {
             Self::ShadowValidationFailed { .. } => "shadow_validation_failed",
             Self::ShadowNotFound { .. } => "shadow_not_found",
             Self::NotFound { .. } => "not_found",
+            Self::PendingMetadata { .. } => "metadata_recovery_pending",
             Self::InvalidArgument(_) => "invalid_argument",
             Self::InvalidRowData(_) => "invalid_row_data",
             Self::Io { .. } => "storage_io",

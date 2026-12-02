@@ -5,7 +5,7 @@ use serde::Serialize;
 
 use super::StorageError;
 
-pub const DB_SCHEMA_VERSION: i32 = 1;
+pub const DB_SCHEMA_VERSION: i32 = 2;
 pub const BUSY_TIMEOUT_MS: u64 = 5_000;
 
 /// All 11 normalized tables from PRD §7 plus `search_fts`.
@@ -134,6 +134,15 @@ CREATE TABLE IF NOT EXISTS agent_notes (
     author TEXT NOT NULL,
     body TEXT NOT NULL,
     created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS metadata_publications (
+    sequence INTEGER PRIMARY KEY,
+    batch_id TEXT NOT NULL,
+    root_id TEXT NOT NULL,
+    relative_path TEXT NOT NULL,
+    previous_hash TEXT,
+    payload BLOB NOT NULL
 );
 
 CREATE VIRTUAL TABLE IF NOT EXISTS search_fts USING fts5(

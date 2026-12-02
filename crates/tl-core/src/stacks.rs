@@ -196,42 +196,35 @@ pub fn create_stack(
             let _ = fs::remove_file(old);
         }
     } else {
-        // Cross-folder stack: keep each member's `<stem>.tl.json` carrying shared `stack_id`.
-        let now = Utc::now();
-        db.connection().execute(
-            "INSERT INTO stacks (id, folder_id, sidecar_rel_path, title, cover_asset_id, updated_at)
-             VALUES (?1, NULL, NULL, ?2, ?3, ?4)",
-            params![
-                stack_id.to_string(),
-                stack_title,
-                cover.to_string(),
-                now.to_rfc3339(),
-            ],
-        ).map_err(StorageError::from)?;
-
-        for (idx, d) in details.iter().enumerate() {
-            let mut asset = load_asset_snapshot_from_db(db, d.asset_id)?.ok_or_else(|| {
-                SyncError::Storage(StorageError::NotFound {
-                    entity: "asset",
-                    id: d.asset_id.to_string(),
-                })
-            })?;
-            asset.stack_id = Some(stack_id);
-            asset.order = Some(u32::try_from(idx).unwrap_or(0));
-            let stamped = write_asset_to_disk_and_stamp_db(db, asset, &d.sidecar_path)?;
-            db.connection()
-                .execute(
-                    "UPDATE assets SET stack_id = ?1, stack_order = ?2, updated_at = ?3 WHERE id = ?4",
+        crate::storage::metadata::commit_metadata(db, asset_ids, |db| -> Result<(), SyncError> {
+            db.connection().execute(
+                "INSERT INTO stacks (id, folder_id, sidecar_rel_path, title, cover_asset_id, updated_at)
+                 VALUES (?1, NULL, NULL, ?2, ?3, ?4)",
+                params![
+                    stack_id.to_string(),
+                    stack_title,
+                    cover.to_string(),
+                    Utc::now().to_rfc3339(),
+                ],
+            ).map_err(StorageError::from)?;
+            for (order, detail) in details.iter().enumerate() {
+                let updated = db.connection().execute(
+                    "UPDATE assets SET stack_id = ?1, stack_order = ?2 WHERE id = ?3 AND stack_id IS NULL",
                     params![
                         stack_id.to_string(),
-                        i64::try_from(idx).unwrap_or(0),
-                        stamped.to_rfc3339(),
-                        d.asset_id.to_string(),
+                        i64::try_from(order).map_err(|_| SyncError::InvalidStackOperation("stack order exceeds SQLite range".to_owned()))?,
+                        detail.asset_id.to_string(),
                     ],
-                )
-                .map_err(StorageError::from)?;
-            db.sync_fts_for_asset(d.asset_id)?;
-        }
+                ).map_err(StorageError::from)?;
+                if updated != 1 {
+                    return Err(SyncError::InvalidStackOperation(format!(
+                        "asset {} is no longer available to join a stack", detail.asset_id
+                    )));
+                }
+                db.sync_fts_for_asset(detail.asset_id)?;
+            }
+            Ok(())
+        })?;
     }
 
     Ok(db.get_stack_detail(stack_id)?)

@@ -22,11 +22,12 @@ use tl_core::ops::{
 use tl_core::stacks::{
     add_to_stack, create_stack, remove_from_stack, set_stack_cover, write_through_asset,
 };
+use tl_core::storage::metadata::{commit_metadata, recover_metadata};
 use tl_core::storage::{
     AssetQuery, EntityKind, FieldPredicate, LibraryDb, rebuild_from_sidecars, restore_from_shadow,
     shadow_backup, verify_database,
 };
-use tl_core::sync::{SyncMode, sync_library};
+use tl_core::sync::{SyncError, SyncMode, sync_library};
 
 use crate::projection::{parse_and_validate_fields, project_value};
 
@@ -120,6 +121,7 @@ const DB_ALLOWED_FIELDS: &[&str] = &[
     "kept_slots",
     "bytes",
     "restored_from",
+    "recovered_sidecars",
     "verify",
     "roots_scanned",
     "asset_sidecars",
@@ -493,6 +495,8 @@ enum DbCommand {
     Verify,
     /// Reconstruct thumblib.sqlite from config.json and on-disk *.tl.json / *.tlstack.json sidecars.
     RebuildFromSidecars,
+    /// Finish publishing committed metadata after resolving a sidecar write error.
+    RecoverMetadata,
     /// Restore thumblib.sqlite from a validated rolling shadow slot (default: 1).
     Restore {
         #[arg(long, default_value_t = 1)]
@@ -1771,16 +1775,11 @@ fn run_field(
                 Ok(v) => v,
                 Err(err) => return report_error(json, "invalid_custom_field_value", &err),
             };
-            if let Err(error) = db.set_custom_field_value(
-                EntityKind::Asset,
-                &asset_id.to_string(),
-                &key,
-                &typed_val,
-            ) {
-                return report_error(json, error.code(), &error);
-            }
-            let updated_at = match write_through_asset(&mut db, asset_id) {
-                Ok(ts) => ts,
+            let (_, updated_at) = match commit_metadata(&mut db, &[asset_id], |db| {
+                db.set_custom_field_value(EntityKind::Asset, &asset_id.to_string(), &key, &typed_val)
+                    .map_err(SyncError::from)
+            }) {
+                Ok(result) => result,
                 Err(error) => return report_error(json, error.code(), &error),
             };
             let payload = serde_json::json!({
@@ -1810,16 +1809,11 @@ fn run_field(
                 Ok(id) => id,
                 Err(error) => return report_error(json, error.code(), &error),
             };
-            let removed = match db.remove_custom_field_value(
-                EntityKind::Asset,
-                &asset_id.to_string(),
-                &key,
-            ) {
-                Ok(r) => r,
-                Err(error) => return report_error(json, error.code(), &error),
-            };
-            let updated_at = match write_through_asset(&mut db, asset_id) {
-                Ok(ts) => ts,
+            let (removed, updated_at) = match commit_metadata(&mut db, &[asset_id], |db| {
+                db.remove_custom_field_value(EntityKind::Asset, &asset_id.to_string(), &key)
+                    .map_err(SyncError::from)
+            }) {
+                Ok(result) => result,
                 Err(error) => return report_error(json, error.code(), &error),
             };
             let payload = serde_json::json!({
@@ -1863,11 +1857,11 @@ fn run_note(
         Err(error) => return report_error(json, error.code(), &error),
     };
     let note = AgentNote::new(author, message);
-    if let Err(error) = db.add_agent_note(EntityKind::Asset, &asset_id.to_string(), &note) {
-        return report_error(json, error.code(), &error);
-    }
-    let updated_at = match write_through_asset(&mut db, asset_id) {
-        Ok(ts) => ts,
+    let (_, updated_at) = match commit_metadata(&mut db, &[asset_id], |db| {
+        db.add_agent_note(EntityKind::Asset, &asset_id.to_string(), &note)
+            .map_err(SyncError::from)
+    }) {
+        Ok(result) => result,
         Err(error) => return report_error(json, error.code(), &error),
     };
     let payload = serde_json::json!({
@@ -2074,6 +2068,20 @@ fn run_db(
                     report.assets_indexed,
                     report.warnings.len()
                 )
+            })
+        }
+        DbCommand::RecoverMetadata => {
+            let mut db = match LibraryDb::open(&paths) {
+                Ok(db) => db,
+                Err(error) => return report_error(json, error.code(), &error),
+            };
+            let recovered_sidecars = match recover_metadata(&mut db) {
+                Ok(count) => count,
+                Err(error) => return report_error(json, error.code(), &error),
+            };
+            let payload = serde_json::json!({ "recovered_sidecars": recovered_sidecars });
+            emit_output(json, projected.as_deref(), &payload, || {
+                format!("Finished publishing {recovered_sidecars} sidecar revision(s)")
             })
         }
         DbCommand::Restore { slot } => {
