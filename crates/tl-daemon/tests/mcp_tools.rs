@@ -15,8 +15,18 @@ use tl_core::domain::{CustomFieldDef, CustomFieldType, TagNamespace};
 use tl_core::storage::LibraryDb;
 use tl_core::test_support::disk_tempdir;
 use tl_daemon::{
-    DaemonClient, ImportRequest, McpBackend, ThumbLibMcpServer, estimate_tokens, start_daemon,
+    AssetMutationRequest, McpBackend, ThumbLibMcpServer, estimate_tokens, start_daemon,
 };
+
+const REQUEST_DEADLINE: Duration = Duration::from_secs(10);
+const STAGE_DEADLINE: Duration = Duration::from_secs(24);
+const TEARDOWN_DEADLINE: Duration = Duration::from_secs(5);
+
+async fn deadline<T>(name: &str, budget: Duration, future: impl Future<Output = T>) -> T {
+    tokio::time::timeout(budget, future)
+        .await
+        .unwrap_or_else(|_| panic!("{name} exceeded {budget:?}"))
+}
 
 fn write_png(path: &std::path::Path, w: u32, h: u32, color: [u8; 3]) {
     let img = RgbImage::from_pixel(w, h, Rgb(color));
@@ -42,10 +52,14 @@ async fn call_tool(
     arguments: Value,
 ) -> Value {
     let args = arguments.as_object().cloned().unwrap_or_default();
-    let result = client
-        .call_tool(CallToolRequestParams::new(name.to_owned()).with_arguments(args))
-        .await
-        .unwrap_or_else(|err| panic!("call_tool {name} failed: {err}"));
+    let result = deadline(
+        name,
+        REQUEST_DEADLINE,
+        client.call_tool(CallToolRequestParams::new(name.to_owned()).with_arguments(args)),
+    )
+    .await
+    .unwrap_or_else(|err| panic!("call_tool {name} failed: {err}"));
+    assert_ne!(result.is_error, Some(true), "{name}: {result:?}");
     if let Some(structured) = result.structured_content {
         return structured;
     }
@@ -61,6 +75,7 @@ fn seed_reference_library(cfg: &Path, root: &Path) -> AppPaths {
     fs::create_dir_all(root).expect("root");
     write_png(&root.join("hero.png"), 1280, 720, [30, 140, 220]);
     write_png(&root.join("alt.png"), 1280, 720, [220, 100, 40]);
+    write_png(&root.join("reserve.png"), 1280, 720, [120, 100, 80]);
     fs::create_dir_all(root.join("episode")).expect("episode dir");
     write_png(&root.join("episode/ep01.png"), 960, 540, [80, 180, 90]);
 
@@ -121,6 +136,7 @@ async fn exercise_all_eight_tools(
     tmp: &Path,
     generated_name: &str,
     stack_title: &str,
+    partner_text: &str,
 ) -> String {
     let tools = client.list_all_tools().await.expect("list tools");
     let names: Vec<_> = tools.iter().map(|t| t.name.to_string()).collect();
@@ -222,40 +238,16 @@ async fn exercise_all_eight_tools(
     )
     .await;
 
-    // Prefer stacking with an unstacked partner (hero may already be stacked from a prior pass).
-    let alt_search = call_tool(
+    let partners = call_tool(
         client,
         "search_assets",
-        json!({ "text": "alt", "limit": 5 }),
+        json!({ "text": partner_text, "limit": 5 }),
     )
     .await;
-    let alt_id = alt_search["assets"][0]["asset_id"]
+    let partner = partners["assets"][0]["asset_id"]
         .as_str()
-        .unwrap_or(&hero_id)
+        .expect("unstacked fixture partner")
         .to_owned();
-    let bundle = call_tool(
-        client,
-        "get_asset_bundle",
-        json!({ "asset_ids": [hero_id.clone(), alt_id.clone(), gen_id.clone()] }),
-    )
-    .await;
-    let pick_unstacked = |id: &str| -> bool {
-        bundle["assets"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|a| a["asset_id"] == id)
-            .and_then(|a| a.get("stack_id"))
-            .map(|s| s.is_null())
-            .unwrap_or(true)
-    };
-    let partner = if pick_unstacked(&hero_id) {
-        hero_id.clone()
-    } else if pick_unstacked(&alt_id) {
-        alt_id
-    } else {
-        hero_id.clone()
-    };
 
     let _stack = call_tool(
         client,
@@ -304,6 +296,44 @@ async fn exercise_all_eight_tools(
     gen_id
 }
 
+async fn exercise_duplex_stdio(
+    backend: McpBackend,
+    root: &Path,
+    tmp: &Path,
+    generated_name: &str,
+    stack_title: &str,
+    partner: &str,
+) {
+    let (server_transport, client_transport) = tokio::io::duplex(64 * 1024);
+    let server = ThumbLibMcpServer::new(backend);
+    let server_task = tokio::spawn(async move {
+        let running = server
+            .serve(server_transport)
+            .await
+            .expect("serve stdio MCP");
+        running.waiting().await.expect("wait for stdio MCP");
+    });
+    let client = deadline(
+        stack_title,
+        REQUEST_DEADLINE,
+        TestClient.serve(client_transport),
+    )
+    .await
+    .expect("stdio client");
+    deadline(
+        stack_title,
+        STAGE_DEADLINE,
+        exercise_all_eight_tools(&client, root, tmp, generated_name, stack_title, partner),
+    )
+    .await;
+    deadline("cancel stdio client", TEARDOWN_DEADLINE, client.cancel())
+        .await
+        .expect("cancel stdio client");
+    deadline("join stdio server", TEARDOWN_DEADLINE, server_task)
+        .await
+        .expect("join stdio MCP server");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn mcp_all_eight_tools_stdio_wal_and_http_daemon_proxy() {
     let tmp = disk_tempdir().expect("disk tempdir");
@@ -311,97 +341,196 @@ async fn mcp_all_eight_tools_stdio_wal_and_http_daemon_proxy() {
     let root = tmp.path().join("lib");
     let paths = seed_reference_library(&cfg, &root);
 
-    // ---- WAL fallback backend (daemon stopped) via duplex-stdio ----
-    let backend = McpBackend::discover_or_local(paths.clone()).expect("backend");
-    assert_eq!(backend.mode_label(), "sqlite_wal");
-
-    let (server_transport, client_transport) = tokio::io::duplex(64 * 1024);
-    let server = ThumbLibMcpServer::new(backend.clone());
-    let server_task = tokio::spawn(async move {
-        let running = server.serve(server_transport).await.expect("serve");
-        let _ = running.waiting().await;
-    });
-    let client = TestClient.serve(client_transport).await.expect("client");
-    let _ =
-        exercise_all_eight_tools(&client, &root, tmp.path(), "generated_v1.png", "AB-stdio").await;
-    client.cancel().await.ok();
-    server_task.abort();
-
-    // ---- Daemon proxy + authenticated Streamable HTTP /mcp tool suite ----
-    let config = AppConfig::load_or_create(&paths).expect("config");
-    let handle = start_daemon(paths.clone(), config, Some("127.0.0.1:0"))
-        .await
-        .expect("daemon");
-    let proxy = McpBackend::Daemon(DaemonClient::new_http(
-        handle.bind_addr().to_string(),
-        handle.token(),
-    ));
-    assert_eq!(proxy.mode_label(), "daemon_proxy");
-    let ov = proxy.library_overview().await.expect("proxy overview");
-    assert!(estimate_tokens(&ov) < 500);
-
-    let http = DaemonClient::new_http(handle.bind_addr().to_string(), handle.token());
-    let mut joins = Vec::new();
-    for i in 0..4 {
-        let backend = proxy.clone();
-        let http = http.clone();
-        let root = root.clone();
-        joins.push(tokio::spawn(async move {
-            let _ = backend
-                .search_assets(None, None, None, None, None, None, false, 5, None)
-                .await;
-            let file = root.join(format!("stress_{i}.png"));
-            write_png(&file, 320, 180, [i as u8 * 40, 10, 200]);
-            let _ = backend
-                .register_generated_asset(file.display().to_string(), None, None, None, None, None)
-                .await;
-            let _ = tokio::task::spawn_blocking(move || {
-                http.import_folder(&ImportRequest {
-                    folder: root,
-                    parse_xmp: false,
-                    dry_run: false,
-                    register_root: false,
-                    root_label: None,
-                })
-            })
-            .await;
-        }));
-    }
-    for j in joins {
-        j.await.expect("join");
-    }
-
-    // Auth known-bad controls against daemon-hosted Streamable HTTP MCP.
-    let mcp_url = format!("http://{}/mcp", handle.bind_addr());
-    let missing = ureq::post(&mcp_url).send_empty();
-    assert!(
-        matches!(missing, Err(ureq::Error::StatusCode(401))),
-        "unauthenticated MCP must 401, got {missing:?}"
-    );
-    let wrong = ureq::post(&mcp_url)
-        .header("Authorization", "Bearer wrong-token")
-        .send_empty();
-    assert!(
-        matches!(wrong, Err(ureq::Error::StatusCode(401))),
-        "wrong token must 401, got {wrong:?}"
-    );
-
-    // Authenticated Streamable HTTP client: all 8 tools over real HTTP transport.
-    let mut http_cfg = StreamableHttpClientTransportConfig::with_uri(mcp_url.clone());
-    http_cfg.auth_header = Some(handle.token().to_owned());
-    let transport = StreamableHttpClientTransport::from_config(http_cfg);
-    let http_client = TestClient
-        .serve(transport)
-        .await
-        .expect("streamable http mcp client");
-    let _ = exercise_all_eight_tools(
-        &http_client,
+    let standalone = McpBackend::discover_or_local(paths.clone()).expect("standalone backend");
+    assert_eq!(standalone.mode_label(), "sqlite_wal");
+    exercise_duplex_stdio(
+        standalone,
         &root,
         tmp.path(),
-        "generated_http_v1.png",
-        "AB-http",
+        "generated_wal.png",
+        "AB-WAL",
+        "hero",
     )
     .await;
-    http_client.cancel().await.ok();
-    handle.shutdown().await.expect("shutdown");
+
+    let config = AppConfig::load_or_create(&paths).expect("config");
+    let handle = deadline(
+        "start daemon",
+        REQUEST_DEADLINE,
+        start_daemon(paths.clone(), config, Some("127.0.0.1:0")),
+    )
+    .await
+    .expect("daemon");
+    let proxy = deadline(
+        "discover daemon",
+        REQUEST_DEADLINE,
+        tokio::task::spawn_blocking({
+            let paths = paths.clone();
+            move || McpBackend::discover_or_local(paths)
+        }),
+    )
+    .await
+    .expect("join backend discovery")
+    .expect("daemon proxy backend");
+    assert_eq!(proxy.mode_label(), "daemon_proxy");
+    let ov = deadline(
+        "daemon overview",
+        REQUEST_DEADLINE,
+        proxy.library_overview(),
+    )
+    .await
+    .expect("proxy overview");
+    assert!(estimate_tokens(&ov) < 500);
+
+    let files = [0, 1, 2, 3].map(|i| {
+        let file = root.join(format!("stress_{i}.png"));
+        write_png(&file, 320, 180, [i as u8 * 40, 10, 200]);
+        file
+    });
+    let mut joins = tokio::task::JoinSet::new();
+    for (i, file) in files.into_iter().enumerate() {
+        let backend = proxy.clone();
+        joins.spawn(async move {
+            let search = backend
+                .search_assets(
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    Some("hero".into()),
+                    false,
+                    5,
+                    None,
+                )
+                .await
+                .expect("concurrent query");
+            assert!(search["assets"][0]["asset_id"].is_string());
+            let label = format!("stress-{i}");
+            let created = backend
+                .register_generated_asset(
+                    file.display().to_string(),
+                    None,
+                    None,
+                    None,
+                    None,
+                    Some(label.clone()),
+                )
+                .await
+                .expect("concurrent registration and mutation");
+            let id = created["asset_id"].as_str().expect("created asset ID");
+            let sidecar = PathBuf::from(created["sidecar_path"].as_str().expect("sidecar path"));
+            let saved = tl_core::sidecar::Sidecar::read(&sidecar).expect("durable sidecar");
+            let tl_core::sidecar::Sidecar::Asset(saved) = saved else {
+                panic!("expected standalone asset sidecar");
+            };
+            assert_eq!(saved.asset_id.to_string(), id);
+            assert_eq!(saved.variant_label.as_deref(), Some(label.as_str()));
+            let indexed = backend
+                .get_asset_bundle(vec![id.to_owned()])
+                .await
+                .expect("indexed asset");
+            assert_eq!(indexed["assets"][0]["variant_label"], label);
+            id.to_owned()
+        });
+    }
+    let rejected_proxy = proxy.clone();
+    let rejected = tokio::spawn(async move {
+        rejected_proxy
+            .mutate_metadata(
+                vec!["does-not-exist.png".into()],
+                AssetMutationRequest::default(),
+            )
+            .await
+    });
+    let completed = deadline("concurrent daemon proxy mutations", STAGE_DEADLINE, async {
+        let mut completed = std::collections::BTreeSet::new();
+        while let Some(result) = joins.join_next().await {
+            completed.insert(result.expect("concurrent daemon proxy task"));
+        }
+        completed
+    })
+    .await;
+    assert_eq!(completed.len(), 4);
+    let rejected = deadline("rejected proxy mutation", REQUEST_DEADLINE, rejected)
+        .await
+        .expect("join rejected proxy mutation");
+    assert!(
+        rejected.is_err(),
+        "the same success check must reject this fixture: {rejected:?}"
+    );
+
+    exercise_duplex_stdio(
+        proxy,
+        &root,
+        tmp.path(),
+        "generated_proxy.png",
+        "AB-proxy",
+        "alt",
+    )
+    .await;
+
+    // Run synchronous auth controls off the runtime serving them.
+    let mcp_url = format!("http://{}/mcp", handle.bind_addr());
+    deadline(
+        "MCP auth controls",
+        REQUEST_DEADLINE,
+        tokio::task::spawn_blocking({
+            let url = mcp_url.clone();
+            move || {
+                let agent: ureq::Agent = ureq::Agent::config_builder()
+                    .timeout_global(Some(TEARDOWN_DEADLINE))
+                    .proxy(None)
+                    .build()
+                    .into();
+                let missing = agent.post(&url).send_empty();
+                assert!(
+                    matches!(missing, Err(ureq::Error::StatusCode(401))),
+                    "missing token: {missing:?}"
+                );
+                let wrong = agent
+                    .post(&url)
+                    .header("Authorization", "Bearer wrong-token")
+                    .send_empty();
+                assert!(
+                    matches!(wrong, Err(ureq::Error::StatusCode(401))),
+                    "wrong token: {wrong:?}"
+                );
+            }
+        }),
+    )
+    .await
+    .expect("join auth controls");
+
+    let mut http_cfg = StreamableHttpClientTransportConfig::with_uri(mcp_url);
+    http_cfg.auth_header = Some(handle.token().to_owned());
+    let transport = StreamableHttpClientTransport::from_config(http_cfg);
+    let http_client = deadline(
+        "connect MCP HTTP",
+        REQUEST_DEADLINE,
+        TestClient.serve(transport),
+    )
+    .await
+    .expect("streamable HTTP MCP client");
+    deadline(
+        "HTTP MCP tools",
+        STAGE_DEADLINE,
+        exercise_all_eight_tools(
+            &http_client,
+            &root,
+            tmp.path(),
+            "generated_http.png",
+            "AB-HTTP",
+            "reserve",
+        ),
+    )
+    .await;
+    deadline("cancel MCP HTTP", TEARDOWN_DEADLINE, http_client.cancel())
+        .await
+        .expect("cancel HTTP MCP client");
+    deadline("daemon shutdown", TEARDOWN_DEADLINE, handle.shutdown())
+        .await
+        .expect("shutdown");
+    assert!(!paths.daemon_pid.exists(), "shutdown must remove PID state");
+    assert!(!paths.daemon_socket.exists(), "shutdown must remove socket");
 }

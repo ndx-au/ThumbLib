@@ -46,9 +46,15 @@ pub fn nest_daemon_mcp(router: Router, coordinator: DbCoordinator, token: String
     router.nest("/mcp", mcp)
 }
 
+async fn discover_backend(paths: AppPaths) -> Result<McpBackend, DaemonError> {
+    tokio::task::spawn_blocking(move || McpBackend::discover_or_local(paths))
+        .await
+        .map_err(|err| DaemonError::Transport(format!("MCP backend discovery failed: {err}")))?
+}
+
 /// Run `tl mcp --transport stdio` (daemon proxy or SQLite WAL fallback).
 pub async fn run_stdio(paths: AppPaths) -> Result<(), DaemonError> {
-    let backend = McpBackend::discover_or_local(paths)?;
+    let backend = discover_backend(paths).await?;
     let server = ThumbLibMcpServer::new(backend);
     let transport = rmcp::transport::io::stdio();
     let running = server
@@ -65,7 +71,7 @@ pub async fn run_stdio(paths: AppPaths) -> Result<(), DaemonError> {
 /// Run `tl mcp --transport http` on a loopback bind address with `daemon.token` auth.
 pub async fn run_http(paths: AppPaths, bind: Option<&str>) -> Result<(), DaemonError> {
     let token = ensure_daemon_token(&paths.daemon_token)?;
-    let backend = McpBackend::discover_or_local(paths)?;
+    let backend = discover_backend(paths).await?;
     let raw_bind = bind.unwrap_or("127.0.0.1:0");
     let addr = parse_loopback_bind_addr(raw_bind).map_err(DaemonError::InvalidBindAddress)?;
     let listener = TcpListener::bind(addr)

@@ -19,6 +19,7 @@ use tl_core::stacks::{
     add_to_stack, create_stack, remove_from_stack, set_stack_cover, write_through_asset,
 };
 use tl_core::storage::{AssetQuery, EntityKind, FieldPredicate, LibraryDb, StorageError};
+use tokio::sync::Semaphore;
 
 use crate::api::{
     AssetMutationRequest, BatchAssetMutationRequest, CreateStackRequest, ImportRequest,
@@ -77,34 +78,37 @@ impl McpBackend {
         match self {
             Self::Coordinator(coord) => coord.run(|ctx| Ok(build_library_overview(ctx.db)?)).await,
             Self::Daemon(client) => {
-                let taxonomy = client.taxonomy()?;
-                let folders = client.folders()?;
-                Ok(json!({
-                    "roots": folders.roots.iter().map(|r| json!({
-                        "id": r.id.to_string(),
-                        "label": r.label,
-                        "path": r.abs_path.display().to_string(),
-                    })).collect::<Vec<_>>(),
-                    "folders": folders.folders.iter().map(|f| json!({
-                        "root_id": f.root_id.to_string(),
-                        "path": f.rel_path.as_str(),
-                        "direct": f.direct_count,
-                        "recursive": f.recursive_count,
-                    })).collect::<Vec<_>>(),
-                    "states": taxonomy.states.iter().map(|t| json!({
-                        "name": t.name, "n": t.count
-                    })).collect::<Vec<_>>(),
-                    "collections": taxonomy.collections.iter().map(|t| json!({
-                        "name": t.name, "n": t.count
-                    })).collect::<Vec<_>>(),
-                    "tags": taxonomy.user_tags.iter().map(|t| json!({
-                        "name": t.name, "n": t.count
-                    })).collect::<Vec<_>>(),
-                    "fields": taxonomy.custom_fields.iter().map(|f| json!({
-                        "key": f.key,
-                        "type": format!("{:?}", f.field_type).to_ascii_lowercase(),
-                    })).collect::<Vec<_>>(),
-                }))
+                proxy_call(client, move |client| {
+                    let taxonomy = client.taxonomy()?;
+                    let folders = client.folders()?;
+                    Ok(json!({
+                        "roots": folders.roots.iter().map(|r| json!({
+                            "id": r.id.to_string(),
+                            "label": r.label,
+                            "path": r.abs_path.display().to_string(),
+                        })).collect::<Vec<_>>(),
+                        "folders": folders.folders.iter().map(|f| json!({
+                            "root_id": f.root_id.to_string(),
+                            "path": f.rel_path.as_str(),
+                            "direct": f.direct_count,
+                            "recursive": f.recursive_count,
+                        })).collect::<Vec<_>>(),
+                        "states": taxonomy.states.iter().map(|t| json!({
+                            "name": t.name, "n": t.count
+                        })).collect::<Vec<_>>(),
+                        "collections": taxonomy.collections.iter().map(|t| json!({
+                            "name": t.name, "n": t.count
+                        })).collect::<Vec<_>>(),
+                        "tags": taxonomy.user_tags.iter().map(|t| json!({
+                            "name": t.name, "n": t.count
+                        })).collect::<Vec<_>>(),
+                        "fields": taxonomy.custom_fields.iter().map(|f| json!({
+                            "key": f.key,
+                            "type": format!("{:?}", f.field_type).to_ascii_lowercase(),
+                        })).collect::<Vec<_>>(),
+                    }))
+                })
+                .await
             }
             Self::Local(local) => {
                 let guard = lock_local(local)?;
@@ -148,33 +152,36 @@ impl McpBackend {
                     .await
             }
             Self::Daemon(client) => {
-                let mut qs = vec![
-                    format!("limit={limit}"),
-                    format!("offset={offset}"),
-                    "fields=asset_id,primary_path,stack_id,state,tags,snippet".to_owned(),
-                ];
-                if let Some(f) = folder {
-                    qs.push(format!("folder={}", crate::client::url_encode(&f)));
-                }
-                if let Some(c) = collection {
-                    qs.push(format!("collection={}", crate::client::url_encode(&c)));
-                }
-                if let Some(s) = state {
-                    qs.push(format!("state={}", crate::client::url_encode(&s)));
-                }
-                if let Some(t) = tag {
-                    qs.push(format!("tag={}", crate::client::url_encode(&t)));
-                }
-                if let Some(f) = field {
-                    qs.push(format!("field={}", crate::client::url_encode(&f)));
-                }
-                if let Some(t) = text {
-                    qs.push(format!("text={}", crate::client::url_encode(&t)));
-                }
-                if stacks_only {
-                    qs.push("stacks_only=true".to_owned());
-                }
-                client.list_assets(&qs.join("&"))
+                proxy_call(client, move |client| {
+                    let mut qs = vec![
+                        format!("limit={limit}"),
+                        format!("offset={offset}"),
+                        "fields=asset_id,primary_path,stack_id,state,tags,snippet".to_owned(),
+                    ];
+                    if let Some(f) = folder {
+                        qs.push(format!("folder={}", crate::client::url_encode(&f)));
+                    }
+                    if let Some(c) = collection {
+                        qs.push(format!("collection={}", crate::client::url_encode(&c)));
+                    }
+                    if let Some(s) = state {
+                        qs.push(format!("state={}", crate::client::url_encode(&s)));
+                    }
+                    if let Some(t) = tag {
+                        qs.push(format!("tag={}", crate::client::url_encode(&t)));
+                    }
+                    if let Some(f) = field {
+                        qs.push(format!("field={}", crate::client::url_encode(&f)));
+                    }
+                    if let Some(t) = text {
+                        qs.push(format!("text={}", crate::client::url_encode(&t)));
+                    }
+                    if stacks_only {
+                        qs.push("stacks_only=true".to_owned());
+                    }
+                    client.list_assets(&qs.join("&"))
+                })
+                .await
             }
             Self::Local(local) => {
                 let guard = lock_local(local)?;
@@ -217,14 +224,17 @@ impl McpBackend {
                     .await
             }
             Self::Daemon(client) => {
-                let mut assets = Vec::with_capacity(asset_ids.len());
-                for raw in &asset_ids {
-                    let detail = client.get_asset(raw, true, true)?;
-                    assets.push(serde_json::to_value(detail).map_err(|err| {
-                        DaemonError::Transport(format!("serialize asset: {err}"))
-                    })?);
-                }
-                Ok(json!({ "assets": assets, "count": assets.len() }))
+                proxy_call(client, move |client| {
+                    let mut assets = Vec::with_capacity(asset_ids.len());
+                    for raw in &asset_ids {
+                        let detail = client.get_asset(raw, true, true)?;
+                        assets.push(serde_json::to_value(detail).map_err(|err| {
+                            DaemonError::Transport(format!("serialize asset: {err}"))
+                        })?);
+                    }
+                    Ok(json!({ "assets": assets, "count": assets.len() }))
+                })
+                .await
             }
             Self::Local(local) => {
                 let guard = lock_local(local)?;
@@ -298,18 +308,21 @@ impl McpBackend {
                 ))
             }
             Self::Daemon(client) => {
-                let bytes = client.get_preview_bytes(&asset_id, &tier_label)?;
-                let (width, height) = probe_webp_dims(&bytes);
-                Ok(preview_payload(
-                    &asset_id,
-                    &tier_label,
-                    Path::new(""),
-                    &bytes,
-                    width,
-                    height,
-                    true,
-                    include_bytes,
-                ))
+                proxy_call(client, move |client| {
+                    let bytes = client.get_preview_bytes(&asset_id, &tier_label)?;
+                    let (width, height) = probe_webp_dims(&bytes);
+                    Ok(preview_payload(
+                        &asset_id,
+                        &tier_label,
+                        Path::new(""),
+                        &bytes,
+                        width,
+                        height,
+                        true,
+                        include_bytes,
+                    ))
+                })
+                .await
             }
             Self::Local(local) => {
                 let guard = lock_local(local)?;
@@ -370,18 +383,21 @@ impl McpBackend {
                     .await
             }
             Self::Daemon(client) => {
-                if asset_ids.len() == 1 {
-                    let detail = client.patch_asset(&asset_ids[0], &mutation)?;
-                    Ok(json!({
-                        "updated_count": 1,
-                        "asset_ids": [detail.asset_id.to_string()],
-                    }))
-                } else {
-                    client.batch_assets(&BatchAssetMutationRequest {
-                        asset_ids,
-                        mutation,
-                    })
-                }
+                proxy_call(client, move |client| {
+                    if asset_ids.len() == 1 {
+                        let detail = client.patch_asset(&asset_ids[0], &mutation)?;
+                        Ok(json!({
+                            "updated_count": 1,
+                            "asset_ids": [detail.asset_id.to_string()],
+                        }))
+                    } else {
+                        client.batch_assets(&BatchAssetMutationRequest {
+                            asset_ids,
+                            mutation,
+                        })
+                    }
+                })
+                .await
             }
             Self::Local(local) => {
                 let mut guard = lock_local(local)?;
@@ -418,16 +434,21 @@ impl McpBackend {
                     .await;
             }
             Self::Daemon(client) => {
-                if let Some(req) = create {
-                    let detail = client.create_stack(&req)?;
-                    return serde_json::to_value(detail)
-                        .map_err(|err| DaemonError::Transport(err.to_string()));
-                }
-                let sid = stack_id.ok_or_else(|| {
-                    DaemonError::BadRequest("stack_id required when create is omitted".to_owned())
-                })?;
-                let req = patch.unwrap_or_default();
-                client.patch_stack(&sid, &req)
+                proxy_call(client, move |client| {
+                    if let Some(req) = create {
+                        let detail = client.create_stack(&req)?;
+                        return serde_json::to_value(detail)
+                            .map_err(|err| DaemonError::Transport(err.to_string()));
+                    }
+                    let sid = stack_id.ok_or_else(|| {
+                        DaemonError::BadRequest(
+                            "stack_id required when create is omitted".to_owned(),
+                        )
+                    })?;
+                    let req = patch.unwrap_or_default();
+                    client.patch_stack(&sid, &req)
+                })
+                .await
             }
             Self::Local(local) => {
                 let mut guard = lock_local(local)?;
@@ -499,54 +520,57 @@ impl McpBackend {
                     .await
             }
             Self::Daemon(client) => {
-                // Validate containment via daemon taxonomy/folders by importing parent after
-                // a local containment check against daemon-reported roots.
-                let folders = client.folders()?;
-                let roots: Vec<_> = folders.roots.iter().map(|r| r.abs_path.clone()).collect();
-                let canon = validate_under_root_paths(&path_buf, &roots)?;
-                let parent = canon.parent().ok_or_else(|| {
-                    DaemonError::BadRequest("generated asset path has no parent".to_owned())
-                })?;
-                let report = client.import_folder(&ImportRequest {
-                    folder: parent.to_path_buf(),
-                    parse_xmp: false,
-                    dry_run: false,
-                    register_root: false,
-                    root_label: None,
-                })?;
-                let asset = client
-                    .get_asset(canon.to_string_lossy().as_ref(), true, true)
-                    .or_else(|_| {
-                        // Fall back to listing by filename stem if path resolve fails.
-                        client.get_asset(&path, true, true)
+                proxy_call(client, move |client| {
+                    // Validate containment via daemon taxonomy/folders by importing parent after
+                    // a local containment check against daemon-reported roots.
+                    let folders = client.folders()?;
+                    let roots: Vec<_> = folders.roots.iter().map(|r| r.abs_path.clone()).collect();
+                    let canon = validate_under_root_paths(&path_buf, &roots)?;
+                    let parent = canon.parent().ok_or_else(|| {
+                        DaemonError::BadRequest("generated asset path has no parent".to_owned())
                     })?;
-                let mut mutation = AssetMutationRequest {
-                    parent_asset_id: parent_asset_id.clone(),
-                    variant_label: variant_label.clone(),
-                    ..Default::default()
-                };
-                if let Some(body) = compose_generation_note(prompt, model, notes) {
-                    mutation.add_notes.push(NoteAddition {
-                        author: "mcp".to_owned(),
-                        body,
-                    });
-                }
-                let detail = if mutation.parent_asset_id.is_some()
-                    || mutation.variant_label.is_some()
-                    || !mutation.add_notes.is_empty()
-                {
-                    client.patch_asset(&asset.asset_id.to_string(), &mutation)?
-                } else {
-                    asset
-                };
-                Ok(json!({
-                    "asset_id": detail.asset_id.to_string(),
-                    "primary_path": detail.primary_path.display().to_string(),
-                    "sidecar_path": detail.sidecar_path.display().to_string(),
-                    "parent_asset_id": detail.parent_asset_id.map(|id| id.to_string()),
-                    "imported_assets": report.assets_created,
-                    "immediate": true,
-                }))
+                    let report = client.import_folder(&ImportRequest {
+                        folder: parent.to_path_buf(),
+                        parse_xmp: false,
+                        dry_run: false,
+                        register_root: false,
+                        root_label: None,
+                    })?;
+                    let asset = client
+                        .get_asset(canon.to_string_lossy().as_ref(), true, true)
+                        .or_else(|_| {
+                            // Fall back to listing by filename stem if path resolve fails.
+                            client.get_asset(&path, true, true)
+                        })?;
+                    let mut mutation = AssetMutationRequest {
+                        parent_asset_id: parent_asset_id.clone(),
+                        variant_label: variant_label.clone(),
+                        ..Default::default()
+                    };
+                    if let Some(body) = compose_generation_note(prompt, model, notes) {
+                        mutation.add_notes.push(NoteAddition {
+                            author: "mcp".to_owned(),
+                            body,
+                        });
+                    }
+                    let detail = if mutation.parent_asset_id.is_some()
+                        || mutation.variant_label.is_some()
+                        || !mutation.add_notes.is_empty()
+                    {
+                        client.patch_asset(&asset.asset_id.to_string(), &mutation)?
+                    } else {
+                        asset
+                    };
+                    Ok(json!({
+                        "asset_id": detail.asset_id.to_string(),
+                        "primary_path": detail.primary_path.display().to_string(),
+                        "sidecar_path": detail.sidecar_path.display().to_string(),
+                        "parent_asset_id": detail.parent_asset_id.map(|id| id.to_string()),
+                        "imported_assets": report.assets_created,
+                        "immediate": true,
+                    }))
+                })
+                .await
             }
             Self::Local(local) => {
                 let mut guard = lock_local(local)?;
@@ -570,13 +594,33 @@ impl McpBackend {
     pub async fn transform_image(&self, req: OpsRequest) -> Result<Value, DaemonError> {
         match self {
             Self::Coordinator(coord) => coord.run(move |ctx| run_ops_in_ctx(ctx, req)).await,
-            Self::Daemon(client) => client.run_op(&req),
+            Self::Daemon(client) => proxy_call(client, move |client| client.run_op(&req)).await,
             Self::Local(local) => {
                 let mut guard = lock_local(local)?;
                 run_ops_local(&mut guard.db, req)
             }
         }
     }
+}
+
+// Proxy requests use synchronous HTTP or Unix transports. Keep them off the
+// runtime workers and hold the permit until the blocking request actually ends.
+async fn proxy_call<T: Send + 'static>(
+    client: &DaemonClient,
+    request: impl FnOnce(DaemonClient) -> Result<T, DaemonError> + Send + 'static,
+) -> Result<T, DaemonError> {
+    static REQUESTS: Semaphore = Semaphore::const_new(8);
+    let permit = REQUESTS
+        .acquire()
+        .await
+        .map_err(|err| DaemonError::Transport(format!("MCP proxy queue closed: {err}")))?;
+    let client = client.clone();
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        request(client)
+    })
+    .await
+    .map_err(|err| DaemonError::Transport(format!("MCP proxy request failed: {err}")))?
 }
 
 fn lock_local(
