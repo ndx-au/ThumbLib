@@ -132,15 +132,15 @@ pub async fn start_daemon(
     }
 
     let token = ensure_daemon_token(&paths.daemon_token)?;
-    let events = EventBus::default();
-    let (coordinator, runtime) = DbCoordinator::start(paths.clone(), config, events)?;
-
     let tcp_listener = TcpListener::bind(requested_addr)
         .await
         .map_err(|err| DaemonError::Transport(format!("failed to bind {requested_addr}: {err}")))?;
     let actual_addr = tcp_listener.local_addr().map_err(|err| {
         DaemonError::Transport(format!("failed to inspect bound local address: {err}"))
     })?;
+
+    let events = EventBus::default();
+    let (coordinator, runtime) = DbCoordinator::start(paths.clone(), config, events)?;
 
     #[cfg(unix)]
     let (unix_listener, active_ipc_socket) = if let Some(sock_path) = configured_socket {
@@ -156,7 +156,10 @@ pub async fn start_daemon(
                 sock_path.display()
             ))
         })?;
-        crate::auth::enforce_owner_only_permissions(&sock_path)?;
+        if let Err(err) = crate::auth::enforce_owner_only_permissions(&sock_path) {
+            let _ = std::fs::remove_file(&sock_path);
+            return Err(err);
+        }
         (Some(listener), Some(sock_path))
     } else {
         (None, None)
@@ -177,7 +180,12 @@ pub async fn start_daemon(
         started_at: Utc::now().to_rfc3339(),
         version: env!("CARGO_PKG_VERSION").to_owned(),
     };
-    write_pid_info(&paths, &pid_info)?;
+    if let Err(err) = write_pid_info(&paths, &pid_info) {
+        if let Some(path) = active_ipc_socket.as_deref() {
+            let _ = std::fs::remove_file(path);
+        }
+        return Err(err);
+    }
 
     let state = ServerState {
         coordinator: coordinator.clone(),

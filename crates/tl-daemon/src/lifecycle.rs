@@ -61,7 +61,13 @@ pub fn is_process_alive(pid: u32) -> bool {
     }
     #[cfg(target_os = "linux")]
     {
-        Path::new(&format!("/proc/{pid}")).exists()
+        let process = std::path::PathBuf::from(format!("/proc/{pid}"));
+        match fs::read_to_string(process.join("stat")) {
+            Ok(stat) => stat.rsplit_once(')').is_none_or(|(_, fields)| {
+                !matches!(fields.split_whitespace().next(), Some("Z" | "X"))
+            }),
+            Err(_) => process.exists(),
+        }
     }
     #[cfg(all(unix, not(target_os = "linux")))]
     {
@@ -77,6 +83,7 @@ pub fn is_process_alive(pid: u32) -> bool {
         // Avoid FFI: ask tasklist whether the PID is present.
         let output = std::process::Command::new("tasklist")
             .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
+            .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null())
             .output();

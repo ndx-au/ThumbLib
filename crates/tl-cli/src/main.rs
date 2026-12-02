@@ -611,6 +611,40 @@ fn run_mcp(config_dir: Option<PathBuf>, transport: &str, bind: Option<&str>) -> 
     }
 }
 
+const DAEMON_START_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+const DAEMON_CHILD_CLEANUP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+const DAEMON_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(50);
+
+fn cleanup_failed_daemon_start(
+    child: &mut std::process::Child,
+    paths: &tl_core::config::AppPaths,
+) -> Result<(), std::io::Error> {
+    let pid = child.id();
+    if child.try_wait()?.is_none() {
+        child.kill()?;
+        let deadline = std::time::Instant::now() + DAEMON_CHILD_CLEANUP_TIMEOUT;
+        while child.try_wait()?.is_none() {
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            if remaining.is_zero() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "failed to reap the daemon child",
+                ));
+            }
+            std::thread::sleep(DAEMON_POLL_INTERVAL.min(remaining));
+        }
+    }
+    if let Ok(Some(info)) = tl_daemon::read_pid_info(paths)
+        && info.pid == pid
+    {
+        tl_daemon::cleanup_pid_and_socket(
+            paths,
+            info.ipc_socket.as_deref().map(std::path::Path::new),
+        );
+    }
+    Ok(())
+}
+
 fn run_daemon(
     config_dir: Option<PathBuf>,
     command: DaemonCommand,
@@ -689,24 +723,44 @@ fn run_daemon(
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null());
 
+            let deadline = std::time::Instant::now() + DAEMON_START_TIMEOUT;
             let mut child = match child_cmd.spawn() {
                 Ok(c) => c,
                 Err(err) => return report_error(json, "daemon_spawn", &err),
             };
 
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-            while std::time::Instant::now() < deadline {
-                if let Ok(Some(status)) = child.try_wait() {
-                    return report_error(
-                        json,
-                        "daemon_start_failed",
-                        &format!("background daemon exited immediately with {status}"),
+            let failure = loop {
+                match child.try_wait() {
+                    Ok(Some(status)) => {
+                        break (
+                            "daemon_start_failed",
+                            format!("background daemon exited with {status}"),
+                        );
+                    }
+                    Err(err) => {
+                        break (
+                            "daemon_start_failed",
+                            format!("could not inspect background daemon: {err}"),
+                        );
+                    }
+                    Ok(None) => {}
+                }
+                let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+                if remaining.is_zero() {
+                    break (
+                        "daemon_start_timeout",
+                        "timed out waiting for daemon health endpoint to become ready".to_owned(),
                     );
                 }
                 if let Ok(Some(pid_info)) = tl_daemon::read_pid_info(&paths)
                     && pid_info.pid == child.id()
                     && let Ok(token) = tl_daemon::auth::read_daemon_token(&paths.daemon_token)
-                    && let Ok(health) = tl_daemon::fetch_health_http(&pid_info.bind_addr, &token)
+                    && let Ok(health) = tl_daemon::fetch_health_http_with_timeout(
+                        &pid_info.bind_addr,
+                        &token,
+                        remaining.min(tl_daemon::DAEMON_STATUS_TIMEOUT),
+                    )
+                    && health.pid == pid_info.pid
                 {
                     let payload = serde_json::json!({
                         "running": true,
@@ -731,13 +785,14 @@ fn run_daemon(
                         )
                     });
                 }
-                std::thread::sleep(std::time::Duration::from_millis(50));
+                let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+                std::thread::sleep(DAEMON_POLL_INTERVAL.min(remaining));
+            };
+            let (code, mut message) = failure;
+            if let Err(err) = cleanup_failed_daemon_start(&mut child, &paths) {
+                message.push_str(&format!("; cleanup failed: {err}"));
             }
-            report_error(
-                json,
-                "daemon_start_timeout",
-                &"timed out waiting for daemon health endpoint to become ready",
-            )
+            report_error(json, code, &message)
         }
         DaemonCommand::Status => {
             let configured_socket = config.daemon.effective_ipc_socket(&paths);
@@ -828,18 +883,32 @@ fn run_daemon(
                 Ok(t) => t,
                 Err(err) => return report_error(json, err.code(), &err),
             };
-            if let Err(err) = tl_daemon::request_shutdown_http(&info.bind_addr, &token) {
+            let deadline = std::time::Instant::now() + tl_daemon::DAEMON_STOP_TIMEOUT;
+            if let Err(err) = tl_daemon::request_shutdown_http_with_timeout(
+                &info.bind_addr,
+                &token,
+                deadline.saturating_duration_since(std::time::Instant::now()),
+            ) {
                 return report_error(json, err.code(), &err);
             }
 
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-            while std::time::Instant::now() < deadline {
-                if !tl_daemon::is_process_alive(info.pid) && !paths.daemon_pid.exists() {
-                    break;
+            while tl_daemon::is_process_alive(info.pid) {
+                let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+                if remaining.is_zero() {
+                    return report_error(
+                        json,
+                        "daemon_stop_timeout",
+                        &format!(
+                            "daemon {} did not stop before the shutdown deadline",
+                            info.pid
+                        ),
+                    );
                 }
-                std::thread::sleep(std::time::Duration::from_millis(50));
+                std::thread::sleep(DAEMON_POLL_INTERVAL.min(remaining));
             }
-            if !tl_daemon::is_process_alive(info.pid) {
+            if let Ok(Some(current)) = tl_daemon::read_pid_info(&paths)
+                && current == info
+            {
                 tl_daemon::cleanup_pid_and_socket(
                     &paths,
                     info.ipc_socket.as_deref().map(std::path::Path::new),

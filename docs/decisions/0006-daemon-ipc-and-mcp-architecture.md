@@ -60,3 +60,20 @@ All HTTP, IPC, MCP, and watcher operations enqueue typed commands over an unboun
 - `tl-core` stays lean and pure, preserving fast unit test compilation and clean separation of concerns.
 - Concurrent GUI, CLI, MCP, and watcher workloads share one serialized writer without lock errors.
 - All security boundaries (loopback-only, `0600` token, constant-time auth, canonical root containment) are enforceable by deterministic automated tests and known-bad controls under `#![forbid(unsafe_code)]`.
+
+### Linux lifecycle deadlines
+
+The background start command gives the child 10 seconds from launch to report
+its own PID through authenticated health. Each attempt has at most three
+seconds and consumes the remaining startup budget. On failure, the launcher
+uses its owned child handle to signal termination and allows up to two seconds
+for reaping. It removes PID and socket files only when the published PID
+identifies that child.
+
+Status gives the authenticated health request three seconds. Stop gives the
+shutdown request and subsequent process exit a shared ten-second budget. It
+reports a timeout if the process has not stopped and leaves the existing
+process available for diagnosis. The lifecycle client never uses environment
+proxies or follows redirects. Linux process checks treat already-exited
+zombies as stopped. The CLI integration harness uses file-backed output,
+bounds individual commands to 15 seconds and reaps a command it terminates.
