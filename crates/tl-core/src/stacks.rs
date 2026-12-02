@@ -3,7 +3,8 @@
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::PathBuf;
+use std::io;
+use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
 use rusqlite::{OptionalExtension, params};
@@ -12,7 +13,7 @@ use crate::domain::{
     AgentNote, AssetId, CustomFields, LogicalAsset, RelFilePath, Rendition, Stack, StackId,
     StackMember, Tags,
 };
-use crate::sidecar::Sidecar;
+use crate::sidecar::{Sidecar, SidecarError};
 use crate::storage::{EntityKind, LibraryDb, StackDetail, StorageError};
 
 use crate::sync::{
@@ -112,6 +113,7 @@ pub fn create_stack(
             .map_err(StorageError::from)?;
         let folder_dir = details[0].folder.under(&details[0].root_path);
         let sidecar_abs = sidecar_rel.under(&folder_dir);
+        ensure_stack_destination_available(&folder_dir, sidecar_rel.as_str())?;
 
         let mut members = Vec::with_capacity(details.len());
         let mut old_sidecars = Vec::new();
@@ -161,7 +163,16 @@ pub fn create_stack(
         };
 
         let mut sidecar = Sidecar::Stack(stack);
-        let stamped = sidecar.write(&sidecar_abs)?;
+        sidecar
+            .write_new(&sidecar_abs)
+            .map_err(|error| match error {
+                SidecarError::Io { source, .. }
+                    if source.kind() == io::ErrorKind::AlreadyExists =>
+                {
+                    SyncError::StackDestinationExists(sidecar_abs.clone())
+                }
+                error => error.into(),
+            })?;
         if let Sidecar::Stack(saved_stack) = sidecar {
             let mut mtimes = std::collections::BTreeMap::new();
             for d in &details {
@@ -178,7 +189,6 @@ pub fn create_stack(
                 &saved_stack,
                 &mtimes,
             )?;
-            let _ = stamped;
         }
 
         // Only retire superseded `<stem>.tl.json` sidecars AFTER durable stack persistence.
@@ -601,6 +611,24 @@ fn stack_sidecar_abs_path(db: &LibraryDb, stack_id: StackId) -> Result<Option<Pa
     let sidecar: RelFilePath = sidecar_rel.parse().map_err(StorageError::from)?;
     let folder_dir = folder.under(std::path::Path::new(&root_abs));
     Ok(Some(sidecar.under(&folder_dir)))
+}
+
+fn ensure_stack_destination_available(folder: &Path, filename: &str) -> Result<(), SyncError> {
+    let io_error = |source| SyncError::Io {
+        path: folder.to_owned(),
+        source,
+    };
+    for entry in fs::read_dir(folder).map_err(io_error)? {
+        let entry = entry.map_err(io_error)?;
+        if entry
+            .file_name()
+            .to_str()
+            .is_some_and(|name| name.eq_ignore_ascii_case(filename))
+        {
+            return Err(SyncError::StackDestinationExists(entry.path()));
+        }
+    }
+    Ok(())
 }
 
 fn sanitize_slug(input: &str) -> String {

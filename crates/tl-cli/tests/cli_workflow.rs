@@ -450,3 +450,178 @@ fn gate1_full_cli_workflow_projection_and_known_bad_controls() {
         "tl must never write into $HOME when --config-dir is set"
     );
 }
+
+#[test]
+fn stack_collision_preserves_sidecars_and_complete_rebuild() {
+    let tmp = tl_core::test_support::disk_tempdir().expect("disk tempdir");
+    let cfg = tmp.path().join("cfg");
+    let root = tmp.path().join("library");
+    fs::create_dir(&root).expect("library directory");
+    let paths = ["a.png", "b.png", "c.png", "d.png"].map(|name| root.join(name));
+    for (i, path) in paths.iter().enumerate() {
+        image::RgbImage::from_pixel(1, 1, image::Rgb([i as u8, 0, 0]))
+            .save(path)
+            .expect("write valid PNG");
+    }
+    let args = paths
+        .each_ref()
+        .map(|path| path.to_str().expect("UTF-8 path"));
+    let tl = |args: &[&str]| run_tl(&cfg, tmp.path(), args);
+    let success = |args: &[&str]| {
+        let out = tl(args);
+        assert_tl_ok(&out, &args.join(" "));
+        parse_single_line_json(&out.stdout)
+    };
+    let info = |id: &str| success(&["info", id, "--include-stack", "--include-notes", "--json"]);
+    let root_arg = root.to_str().expect("UTF-8 root");
+    success(&["roots", "add", root_arg, "--json"]);
+    success(&["import", root_arg, "--json"]);
+    let ids = args.map(|path| {
+        info(path)["asset_id"]
+            .as_str()
+            .expect("asset ID")
+            .to_owned()
+    });
+    success(&[
+        "tag",
+        "add",
+        &ids[0],
+        "--type",
+        "state",
+        "candidate",
+        "--json",
+    ]);
+    success(&[
+        "field", "define", "rating", "--label", "Rating", "--type", "number", "--json",
+    ]);
+    success(&["field", "set", &ids[0], "rating", "5", "--json"]);
+    success(&[
+        "note",
+        "add",
+        &ids[0],
+        "--author",
+        "editor",
+        "Original variant",
+        "--json",
+    ]);
+
+    // Racing distinct sets through the real CLI must produce one winner.
+    let files = ["a", "b", "c", "d"].map(|stem| root.join(format!("{stem}.tl.json")));
+    let original = files.each_ref().map(|path| hash_file(path));
+    let barrier = std::sync::Barrier::new(2);
+    let (first, second) = std::thread::scope(|scope| {
+        let start = |pair: [&str; 2], slug: &str| {
+            barrier.wait();
+            tl(&[
+                "stack", "create", pair[0], pair[1], "--slug", slug, "--json",
+            ])
+        };
+        let first = scope.spawn(move || start([args[0], args[1]], "episode"));
+        let second = scope.spawn(move || start([args[2], args[3]], "Episode"));
+        (
+            first.join().expect("first stack"),
+            second.join().expect("second stack"),
+        )
+    });
+    let (winner, loser, winner_indices, loser_indices) = if first.status.success() {
+        (first, second, [0, 1], [2, 3])
+    } else {
+        (second, first, [2, 3], [0, 1])
+    };
+    assert_tl_ok(&winner, "racing stack creation");
+    assert_tl_err(&loser, "racing collision");
+    assert_eq!(
+        parse_single_line_json(&loser.stderr)["error"],
+        "stack_destination_exists"
+    );
+    let winner = parse_single_line_json(&winner.stdout);
+    let winner_sidecar = root.join("episode.tlstack.json");
+    let winner_hash = hash_file(&winner_sidecar);
+    for (order, i) in winner_indices.into_iter().enumerate() {
+        assert_eq!(winner["members"][order]["asset_id"], ids[i]);
+        assert_eq!(info(&ids[i])["stack_id"], winner["stack_id"]);
+    }
+
+    let [c, d] = loser_indices;
+    for slug in ["episode", "EPISODE"] {
+        let out = tl(&[
+            "stack", "create", &ids[c], &ids[d], "--slug", slug, "--json",
+        ]);
+        assert_tl_err(&out, "repeated collision");
+        assert_eq!(
+            parse_single_line_json(&out.stderr)["error"],
+            "stack_destination_exists"
+        );
+        assert_eq!(hash_file(&winner_sidecar), winner_hash);
+        for i in loser_indices {
+            assert_eq!(hash_file(&files[i]), original[i]);
+            let detail = info(&ids[i]);
+            assert_eq!(detail["asset_id"], ids[i]);
+            assert!(detail["stack_id"].is_null());
+        }
+    }
+    // An oddly cased destination copied from a case-sensitive volume is occupied too.
+    let imported = root.join("Imported.tlstack.json");
+    fs::copy(&winner_sidecar, &imported).expect("copy mixed-case destination");
+    let out = tl(&[
+        "stack", "create", &ids[c], &ids[d], "--slug", "imported", "--json",
+    ]);
+    assert_tl_err(&out, "case-folded disk collision");
+    assert_eq!(
+        parse_single_line_json(&out.stderr)["error"],
+        "stack_destination_exists"
+    );
+    assert_eq!(hash_file(&imported), winner_hash);
+    fs::remove_file(imported).expect("remove copied control");
+    success(&[
+        "stack", "create", &ids[c], &ids[d], "--slug", "other", "--json",
+    ]);
+
+    let parity = || {
+        ids.iter()
+            .map(|id| {
+                let out = tl(&["info", id, "--include-stack", "--include-notes", "--json"]);
+                out.status.success().then(|| {
+                    let data = parse_single_line_json(&out.stdout);
+                    serde_json::json!({
+                        "id": data["asset_id"],
+                        "stack": data["stack_id"],
+                        "members": data["stack"]["members"],
+                        "tags": data["tags"],
+                        "fields": data["custom_fields"],
+                        "notes": data["agent_notes"],
+                        "rendition_roles": data["renditions"].as_array().expect("renditions")
+                            .iter().map(|rendition| &rendition["role"]).collect::<Vec<_>>(),
+                    })
+                })
+            })
+            .collect::<Vec<_>>()
+    };
+    let expected = parity();
+    assert!(expected.iter().all(Option::is_some));
+    let data_a = expected[0].as_ref().expect("first asset");
+    assert_eq!(data_a["tags"]["state"][0], "candidate");
+    assert!(data_a["fields"].get("rating").is_some());
+    assert_eq!(data_a["notes"][0]["body"], "Original variant");
+    assert_eq!(data_a["rendition_roles"][0], "master");
+
+    success(&["db", "rebuild-from-sidecars", "--json"]);
+    assert_eq!(parity(), expected, "full recovery parity");
+
+    // Reproduce the pre-pivot overwrite with valid JSON. The same parity
+    // check must reject a healthy database that has lost the original members.
+    fs::copy(root.join("other.tlstack.json"), winner_sidecar).expect("overwrite control");
+    let report = success(&["db", "rebuild-from-sidecars", "--json"]);
+    assert_eq!(report["verify"]["ok"], true);
+    let after_loss = parity();
+    assert_ne!(
+        after_loss, expected,
+        "rebuild parity must catch member loss"
+    );
+    for i in winner_indices {
+        assert!(
+            after_loss[i].is_none(),
+            "control should lose original member {i}"
+        );
+    }
+}

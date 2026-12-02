@@ -34,6 +34,8 @@ pub enum SyncError {
     },
     #[error("invalid stack operation: {0}")]
     InvalidStackOperation(String),
+    #[error("stack sidecar destination is already occupied: {0}")]
+    StackDestinationExists(PathBuf),
     #[error("I/O error at {path}: {source}")]
     Io { path: PathBuf, source: io::Error },
 }
@@ -46,6 +48,7 @@ impl SyncError {
             Self::Sidecar(_) => "sidecar_error",
             Self::NonMemberCover { .. } => "non_member_cover",
             Self::InvalidStackOperation(_) => "invalid_stack_operation",
+            Self::StackDestinationExists(_) => "stack_destination_exists",
             Self::Io { .. } => "sync_io",
         }
     }

@@ -131,6 +131,19 @@ impl Sidecar {
 
     /// Atomically save and stamp the timestamp returned to the index caller.
     pub fn write(&mut self, path: &Path) -> Result<DateTime<Utc>, SidecarError> {
+        self.validate_destination(path)?;
+        check_regular_file(path, true)?;
+        self.publish(path, craft_atomic::atomic_write)
+    }
+
+    /// Atomically publish a new sidecar without replacing an existing path.
+    pub(crate) fn write_new(&mut self, path: &Path) -> Result<DateTime<Utc>, SidecarError> {
+        self.validate_destination(path)?;
+        check_regular_file(path, true)?;
+        self.publish(path, craft_atomic::write_new)
+    }
+
+    fn validate_destination(&self, path: &Path) -> Result<(), SidecarError> {
         let suffix = match self {
             Self::Asset(_) => "tl.json",
             Self::Stack(_) => "tlstack.json",
@@ -149,14 +162,19 @@ impl Sidecar {
                 suffix,
             });
         }
-        check_regular_file(path, true)?;
+        Ok(())
+    }
 
+    fn publish(
+        &mut self,
+        path: &Path,
+        write: impl FnOnce(&Path, &[u8]) -> io::Result<()>,
+    ) -> Result<DateTime<Utc>, SidecarError> {
         let now = Utc::now();
         let previous = std::mem::replace(self.updated_at_mut(), now);
-        let result = self.encode().and_then(|bytes| {
-            craft_atomic::atomic_write(path, &bytes)
-                .map_err(|source| SidecarError::io(path, source))
-        });
+        let result = self
+            .encode()
+            .and_then(|bytes| write(path, &bytes).map_err(|source| SidecarError::io(path, source)));
         if let Err(error) = result {
             *self.updated_at_mut() = previous;
             return Err(error);
