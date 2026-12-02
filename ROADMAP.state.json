@@ -3,8 +3,8 @@
   "repository": "ndx-au/ThumbLib",
   "default_branch": "main",
   "roadmap_path": "ROADMAP.md",
-  "roadmap_sha256": "45c66b985c0fa72d6bac14c795eeb8e25848d7130e7ec95dc803c1a2caf8a60a",
-  "reconciled_at_utc": "2026-12-02T03:07:16Z",
+  "roadmap_sha256": "28ac9f8f3e8786ea99e1fc3e12306ed41fdf1e2a6bf70b5513fde32b99cc1e2c",
+  "reconciled_at_utc": "2026-12-02T03:14:22Z",
   "fetch_complete": true,
   "anomalies": {
     "missing_mappings": [],
@@ -1122,11 +1122,241 @@
       "phase_id": "P07",
       "milestone_id": "M4",
       "title": "Linux Thumbnail Variant Pilot",
-      "status": "unplanned",
+      "status": "in_progress",
       "complete": false,
-      "required_slices": [],
-      "slices": [],
-      "phase_exit_evidence_links": []
+      "required_slices": [
+        "P07-S01",
+        "P07-S02",
+        "P07-S03",
+        "P07-S04",
+        "P07-S05",
+        "P07-S06",
+        "P07-S07",
+        "P07-S08",
+        "P07-S09",
+        "P07-S10"
+      ],
+      "slices": [
+        {
+          "slice_id": "P07-S01",
+          "issue_number": 46,
+          "issue_url": "https://github.com/ndx-au/ThumbLib/issues/46",
+          "title": "[P07-S01] Define current YouTube JPEG and PNG profiles and candidate validation",
+          "dependencies": [],
+          "assigned_gates": [
+            "Gate 1 — Profile validation and below-720p experiment warning"
+          ],
+          "evidence_links": [],
+          "blocking_evidence_links": [],
+          "flags": [],
+          "observed_state": "OPEN",
+          "state_reason": null,
+          "updated_at": "2026-12-02T03:13:17Z",
+          "comment_count": 0
+        },
+        {
+          "slice_id": "P07-S02",
+          "issue_number": 47,
+          "issue_url": "https://github.com/ndx-au/ThumbLib/issues/47",
+          "title": "[P07-S02] Export an ordered candidate bundle and portable rendition manifest",
+          "dependencies": [
+            "P07-S01"
+          ],
+          "assigned_gates": [
+            "Gate 1 — Ordered headless export, source mapping, and collision rejection"
+          ],
+          "evidence_links": [],
+          "blocking_evidence_links": [],
+          "flags": [],
+          "observed_state": "OPEN",
+          "state_reason": null,
+          "updated_at": "2026-12-02T03:13:21Z",
+          "comment_count": 0
+        },
+        {
+          "slice_id": "P07-S03",
+          "issue_number": 48,
+          "issue_url": "https://github.com/ndx-au/ThumbLib/issues/48",
+          "title": "[P07-S03] Record and recover a portable manual experiment outcome",
+          "dependencies": [
+            "P07-S02"
+          ],
+          "assigned_gates": [
+            "Gate 2 — Result capture and move/rebuild parity"
+          ],
+          "evidence_links": [],
+          "blocking_evidence_links": [],
+          "flags": [],
+          "external_qualification_dependencies": [
+            "P06-S02",
+            "P06-S05",
+            "P06-S08"
+          ],
+          "observed_state": "OPEN",
+          "state_reason": null,
+          "updated_at": "2026-12-02T03:13:24Z",
+          "comment_count": 0
+        },
+        {
+          "slice_id": "P07-S04",
+          "issue_number": 49,
+          "issue_url": "https://github.com/ndx-au/ThumbLib/issues/49",
+          "title": "[P07-S04] Export standard metadata while preserving legacy XMP",
+          "dependencies": [
+            "P07-S02"
+          ],
+          "assigned_gates": [
+            "Gate 1 — Standard metadata interoperability and XMP preservation"
+          ],
+          "evidence_links": [],
+          "blocking_evidence_links": [],
+          "flags": [],
+          "observed_state": "OPEN",
+          "state_reason": null,
+          "updated_at": "2026-12-02T03:13:27Z",
+          "comment_count": 0
+        },
+        {
+          "slice_id": "P07-S05",
+          "issue_number": 50,
+          "issue_url": "https://github.com/ndx-au/ThumbLib/issues/50",
+          "title": "[P07-S05] Establish the desktop variant workflow UI contract and design language",
+          "dependencies": [],
+          "assigned_gates": [
+            "Gates 1–2 — Functional desktop criteria and design handoff"
+          ],
+          "evidence_links": [],
+          "blocking_evidence_links": [
+            "https://github.com/ndx-au/ThumbLib/issues/50"
+          ],
+          "flags": [],
+          "known_blocker": "The instructed Stitch skill path is missing and no existing project Stitch design artifact was found. Retrieve the shared skill or obtain owner authorization for a local alternative.",
+          "observed_state": "OPEN",
+          "state_reason": null,
+          "updated_at": "2026-12-02T03:13:30Z",
+          "comment_count": 0
+        },
+        {
+          "slice_id": "P07-S06",
+          "issue_number": 51,
+          "issue_url": "https://github.com/ndx-au/ThumbLib/issues/51",
+          "title": "[P07-S06] Integrate compare, export and result capture into the desktop workflow",
+          "dependencies": [
+            "P07-S01",
+            "P07-S02",
+            "P07-S03",
+            "P07-S04",
+            "P07-S05"
+          ],
+          "assigned_gates": [
+            "Gates 1–2 — Complete desktop workflow and moved-project validation"
+          ],
+          "evidence_links": [],
+          "blocking_evidence_links": [],
+          "flags": [],
+          "observed_state": "OPEN",
+          "state_reason": null,
+          "updated_at": "2026-12-02T03:13:32Z",
+          "comment_count": 0
+        },
+        {
+          "slice_id": "P07-S07",
+          "issue_number": 52,
+          "issue_url": "https://github.com/ndx-au/ThumbLib/issues/52",
+          "title": "[P07-S07] Build a locked Linux pilot package and repeatable smoke checks",
+          "dependencies": [],
+          "assigned_gates": [
+            "Gate 3 — Package build, runtime contract, and isolated smoke"
+          ],
+          "evidence_links": [],
+          "blocking_evidence_links": [],
+          "flags": [],
+          "observed_state": "OPEN",
+          "state_reason": null,
+          "updated_at": "2026-12-02T03:13:35Z",
+          "comment_count": 0
+        },
+        {
+          "slice_id": "P07-S08",
+          "issue_number": 53,
+          "issue_url": "https://github.com/ndx-au/ThumbLib/issues/53",
+          "title": "[P07-S08] Qualify the final Linux package, desktop sessions and distribution terms",
+          "dependencies": [
+            "P07-S06",
+            "P07-S07",
+            "P02-S06",
+            "P02-S07"
+          ],
+          "assigned_gates": [
+            "Gate 3 — Clean machine, native desktop, and owner-approved distribution"
+          ],
+          "evidence_links": [],
+          "blocking_evidence_links": [
+            "https://github.com/ndx-au/ThumbLib/issues/53"
+          ],
+          "flags": [],
+          "known_blocker": "Clean supported host, native Wayland/X11 and project-owner distribution decision.",
+          "observed_state": "OPEN",
+          "state_reason": null,
+          "updated_at": "2026-12-02T03:13:37Z",
+          "comment_count": 0
+        },
+        {
+          "slice_id": "P07-S09",
+          "issue_number": 54,
+          "issue_url": "https://github.com/ndx-au/ThumbLib/issues/54",
+          "title": "[P07-S09] Run the creator comparison and live YouTube Studio trial",
+          "dependencies": [
+            "P07-S06",
+            "P06-S08"
+          ],
+          "assigned_gates": [
+            "Gate 4 — Real creator evidence, comparison metrics, and live experiment"
+          ],
+          "evidence_links": [],
+          "blocking_evidence_links": [
+            "https://github.com/ndx-au/ThumbLib/issues/54"
+          ],
+          "flags": [],
+          "known_blocker": "Creator, actual assets and authorized channel access. Protocol drafting and synthetic checks remain independently possible.",
+          "observed_state": "OPEN",
+          "state_reason": null,
+          "updated_at": "2026-12-02T03:13:40Z",
+          "comment_count": 0
+        },
+        {
+          "slice_id": "P07-S10",
+          "issue_number": 55,
+          "issue_url": "https://github.com/ndx-au/ThumbLib/issues/55",
+          "title": "[P07-S10] Run independent P07 integrated pilot exit verification",
+          "dependencies": [
+            "P07-S01",
+            "P07-S02",
+            "P07-S03",
+            "P07-S04",
+            "P07-S05",
+            "P07-S06",
+            "P07-S07",
+            "P07-S08",
+            "P07-S09",
+            "P06-S08",
+            "P02-S06",
+            "P02-S07"
+          ],
+          "assigned_gates": [
+            "Gate 4 — Independent reproduction and pilot release decision"
+          ],
+          "evidence_links": [],
+          "blocking_evidence_links": [],
+          "flags": [],
+          "observed_state": "OPEN",
+          "state_reason": null,
+          "updated_at": "2026-12-02T03:13:43Z",
+          "comment_count": 0
+        }
+      ],
+      "phase_exit_evidence_links": [],
+      "predecessor_caveat": "The P06 recovery and local service gates govern use with real pilot metadata. P02 issues #19 and #20 govern native Wayland/X11 qualification and independent P02 review. P05 GA is deferred. The audit prerequisite for Stitch assets and project-owner decisions for licensing and creator/channel access do not prevent isolated headless work."
     }
   ]
 }
