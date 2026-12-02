@@ -3,8 +3,8 @@
   "repository": "ndx-au/ThumbLib",
   "default_branch": "main",
   "roadmap_path": "ROADMAP.md",
-  "roadmap_sha256": "8c02a993370da0f89e8d42dc8221b9cbcd9e7614bd016873b3e05d0708c9be24",
-  "reconciled_at_utc": "2026-12-01T04:33:41Z",
+  "roadmap_sha256": "f94a4f302eee962df849bdd0df2b9a78e86cbb1df119f8e07812b06169f645c8",
+  "reconciled_at_utc": "2026-12-02T03:03:49Z",
   "fetch_complete": true,
   "anomalies": {
     "missing_mappings": [],
@@ -37,7 +37,7 @@
             "Exit Gate 4 (ADR-0001)"
           ],
           "observed_state": "CLOSED",
-          "state_reason": "COMPLETED",
+          "state_reason": "completed",
           "updated_at": "2026-11-30T04:39:31Z",
           "comment_count": 3,
           "evidence_links": [
@@ -59,7 +59,7 @@
             "Exit Gate 3"
           ],
           "observed_state": "CLOSED",
-          "state_reason": "COMPLETED",
+          "state_reason": "completed",
           "updated_at": "2026-11-30T04:39:31Z",
           "comment_count": 6,
           "evidence_links": [
@@ -83,7 +83,7 @@
             "Exit Gate 4 (ADR-0002)"
           ],
           "observed_state": "CLOSED",
-          "state_reason": "COMPLETED",
+          "state_reason": "completed",
           "updated_at": "2026-11-30T04:52:11Z",
           "comment_count": 7,
           "evidence_links": [
@@ -109,7 +109,7 @@
             "Exit Gate 1 (GitHub-hosted ubuntu-latest; refined from private-only linux-ci)"
           ],
           "observed_state": "CLOSED",
-          "state_reason": "COMPLETED",
+          "state_reason": "completed",
           "updated_at": "2026-11-30T03:41:50Z",
           "comment_count": 2,
           "evidence_links": [
@@ -133,7 +133,7 @@
             "Integrated P00 Phase-Exit Gate"
           ],
           "observed_state": "CLOSED",
-          "state_reason": "COMPLETED",
+          "state_reason": "completed",
           "updated_at": "2026-11-30T05:00:53Z",
           "comment_count": 8,
           "evidence_links": [
@@ -179,7 +179,7 @@
             "Storage/index foundation for Exit Gates 1 & 5"
           ],
           "observed_state": "CLOSED",
-          "state_reason": "COMPLETED",
+          "state_reason": "completed",
           "updated_at": "2026-11-30T06:26:15Z",
           "comment_count": 1,
           "evidence_links": [
@@ -200,7 +200,7 @@
             "Exit Gate 2 (core engine & fixtures)"
           ],
           "observed_state": "CLOSED",
-          "state_reason": "COMPLETED",
+          "state_reason": "completed",
           "updated_at": "2026-11-30T07:23:10Z",
           "comment_count": 3,
           "evidence_links": [
@@ -224,7 +224,7 @@
             "Exit Gate 3 (core engine & fixtures)"
           ],
           "observed_state": "CLOSED",
-          "state_reason": "COMPLETED",
+          "state_reason": "completed",
           "updated_at": "2026-11-30T06:36:57Z",
           "comment_count": 1,
           "evidence_links": [
@@ -248,7 +248,7 @@
             "CLI entry-point verification for Exit Gates 2-4"
           ],
           "observed_state": "CLOSED",
-          "state_reason": "COMPLETED",
+          "state_reason": "completed",
           "updated_at": "2026-11-30T06:40:35Z",
           "comment_count": 1,
           "evidence_links": [
@@ -269,7 +269,7 @@
             "Exit Gate 5"
           ],
           "observed_state": "CLOSED",
-          "state_reason": "COMPLETED",
+          "state_reason": "completed",
           "updated_at": "2026-11-30T06:53:43Z",
           "comment_count": 1,
           "evidence_links": [
@@ -294,7 +294,7 @@
             "Integrated P01 Phase-Exit Gate (independent reproduction of Gates 1-5 & M0 release criteria)"
           ],
           "observed_state": "CLOSED",
-          "state_reason": "COMPLETED",
+          "state_reason": "completed",
           "updated_at": "2026-11-30T07:30:12Z",
           "comment_count": 4,
           "evidence_links": [
@@ -338,7 +338,7 @@
             "Studio shell & engine bridge foundation"
           ],
           "observed_state": "CLOSED",
-          "state_reason": "COMPLETED",
+          "state_reason": "completed",
           "updated_at": "2026-11-30T07:54:18Z",
           "comment_count": 1,
           "evidence_links": [
@@ -359,7 +359,7 @@
             "Exit Gate 1 (Left Sidebar folder tree, taxonomy & quick filters)"
           ],
           "observed_state": "CLOSED",
-          "state_reason": "COMPLETED",
+          "state_reason": "completed",
           "updated_at": "2026-11-30T08:06:01Z",
           "comment_count": 1,
           "evidence_links": [
@@ -384,7 +384,7 @@
             "M1 Linux clipboard/modifier qualification"
           ],
           "observed_state": "CLOSED",
-          "state_reason": "COMPLETED",
+          "state_reason": "completed",
           "updated_at": "2026-11-30T08:14:35Z",
           "comment_count": 1,
           "evidence_links": [
@@ -406,7 +406,7 @@
             "Exit Gate 2 (lightbox ergonomics + clamping/missing-media control)"
           ],
           "observed_state": "CLOSED",
-          "state_reason": "COMPLETED",
+          "state_reason": "completed",
           "updated_at": "2026-11-30T08:18:17Z",
           "comment_count": 1,
           "evidence_links": [
@@ -428,7 +428,7 @@
             "Exit Gate 1 (RHS Inspector single/batch Mixed, renditions, lineage, notes, custom fields + invalid-input/read-only controls)"
           ],
           "observed_state": "CLOSED",
-          "state_reason": "COMPLETED",
+          "state_reason": "completed",
           "updated_at": "2026-11-30T08:27:01Z",
           "comment_count": 1,
           "evidence_links": [
@@ -525,7 +525,7 @@
             "Exit Gate 1 (ADR-0005; all 4 format tiers, 2-tier WebP LRU cache, worker pool & hostile-input controls)"
           ],
           "observed_state": "CLOSED",
-          "state_reason": "COMPLETED",
+          "state_reason": "completed",
           "updated_at": "2026-11-30T09:18:39Z",
           "comment_count": 1,
           "evidence_links": [
@@ -546,7 +546,7 @@
             "Exit Gate 2 (core engine, tl op CLI, YouTube <= 2 MB solver, 3 output modes & impossible-target / out-of-bounds crop controls)"
           ],
           "observed_state": "CLOSED",
-          "state_reason": "COMPLETED",
+          "state_reason": "completed",
           "updated_at": "2026-11-30T09:35:06Z",
           "comment_count": 1,
           "evidence_links": [
@@ -568,7 +568,7 @@
             "Exit Gate 2 (GUI Resize/Crop/Convert modals, aspect presets & rule-of-thirds overlay, YouTube 2 MB UI & error control)"
           ],
           "observed_state": "CLOSED",
-          "state_reason": "COMPLETED",
+          "state_reason": "completed",
           "updated_at": "2026-11-30T09:44:28Z",
           "comment_count": 1,
           "evidence_links": [
@@ -589,7 +589,7 @@
             "Exit Gate 3 (live notify watcher <= 1 s, conflict banner/modal field diffs, echo-guard control, 30-min shadow scheduler, UI DB rebuild & drag-drop import)"
           ],
           "observed_state": "CLOSED",
-          "state_reason": "COMPLETED",
+          "state_reason": "completed",
           "updated_at": "2026-11-30T09:55:29Z",
           "comment_count": 1,
           "evidence_links": [
@@ -612,7 +612,7 @@
             "M1 live PhotoCraft release qualification"
           ],
           "observed_state": "CLOSED",
-          "state_reason": "COMPLETED",
+          "state_reason": "completed",
           "updated_at": "2026-11-30T10:05:03Z",
           "comment_count": 1,
           "evidence_links": [
@@ -637,7 +637,7 @@
             "Integrated P03 Phase-Exit Gate (independent reproduction of Gates 1-4 & M1 PhotoCraft qualification)"
           ],
           "observed_state": "CLOSED",
-          "state_reason": "COMPLETED",
+          "state_reason": "completed",
           "updated_at": "2026-11-30T14:17:12Z",
           "comment_count": 2,
           "evidence_links": [
@@ -677,7 +677,7 @@
             "Exit Gate 1 (ADR-0006; tl daemon start|status|stop, PID/lock, 127.0.0.1 + IPC socket, 0600 daemon.token, 0.0.0.0 rejection & 401 controls, single-writer coordinator + watcher/preview/shadow ownership)"
           ],
           "observed_state": "CLOSED",
-          "state_reason": "COMPLETED",
+          "state_reason": "completed",
           "updated_at": "2026-11-30T14:40:21Z",
           "comment_count": 1,
           "evidence_links": [
@@ -698,7 +698,7 @@
             "Exit Gate 2 (all 12 /v1/* REST + SSE endpoints, CLI/GUI attachment + standalone fallback, < 500 ms live SSE sync, concurrent zero-SQLITE_BUSY stress test, daemon kill-and-restart reconnect control)"
           ],
           "observed_state": "CLOSED",
-          "state_reason": "COMPLETED",
+          "state_reason": "completed",
           "updated_at": "2026-12-01T04:28:10Z",
           "comment_count": 4,
           "evidence_links": [
@@ -723,7 +723,7 @@
             "Exit Gate 3 (all 8 rmcp tools over stdio & Streamable HTTP, daemon proxy + WAL fallback, library_overview < 500 tokens, cached get_visual_preview, immediate register_generated_asset + out-of-root/traversal control, Craft gateway discovery)"
           ],
           "observed_state": "CLOSED",
-          "state_reason": "COMPLETED",
+          "state_reason": "completed",
           "updated_at": "2026-12-01T04:28:11Z",
           "comment_count": 4,
           "evidence_links": [
@@ -748,7 +748,7 @@
             "M2 external MCP client interoperability qualification"
           ],
           "observed_state": "CLOSED",
-          "state_reason": "COMPLETED",
+          "state_reason": "completed",
           "updated_at": "2026-12-01T04:28:13Z",
           "comment_count": 4,
           "evidence_links": [
@@ -775,7 +775,7 @@
             "Integrated P04 Phase-Exit Gate (independent reproduction of Gates 1-4 & M2 release criteria)"
           ],
           "observed_state": "CLOSED",
-          "state_reason": "COMPLETED",
+          "state_reason": "completed",
           "updated_at": "2026-12-01T04:28:07Z",
           "comment_count": 4,
           "evidence_links": [
@@ -797,7 +797,7 @@
       "phase_id": "P05",
       "milestone_id": "M3",
       "title": "Cross-Platform Qualification, Polish & Release Packaging",
-      "status": "in_progress",
+      "status": "deferred",
       "complete": false,
       "required_slices": [
         "P05-S01",
@@ -817,11 +817,14 @@
           "assigned_gates": [
             "Exit Gate 1 (YouTube overlay portion: safe-zone mask + sidebar/mobile downscale simulator)"
           ],
-          "observed_state": "OPEN",
-          "state_reason": null,
-          "updated_at": "2026-12-01T04:32:08Z",
-          "comment_count": 0,
-          "evidence_links": [],
+          "observed_state": "CLOSED",
+          "state_reason": "completed",
+          "updated_at": "2026-12-01T04:46:16Z",
+          "comment_count": 2,
+          "evidence_links": [
+            "https://github.com/ndx-au/ThumbLib/issues/34#issuecomment-7301080849",
+            "https://github.com/ndx-au/ThumbLib/issues/34#issuecomment-7301081621"
+          ],
           "blocking_evidence_links": [],
           "flags": []
         },
@@ -834,11 +837,15 @@
           "assigned_gates": [
             "Exit Gate 1 (keybinding UI + conflicting-chord known-bad control; Ctrl/Cmd platform defaults)"
           ],
-          "observed_state": "OPEN",
-          "state_reason": null,
-          "updated_at": "2026-12-01T04:32:07Z",
-          "comment_count": 0,
-          "evidence_links": [],
+          "observed_state": "CLOSED",
+          "state_reason": "completed",
+          "updated_at": "2026-12-01T04:52:38Z",
+          "comment_count": 4,
+          "evidence_links": [
+            "https://github.com/ndx-au/ThumbLib/issues/32#issuecomment-7301189643",
+            "https://github.com/ndx-au/ThumbLib/issues/32#issuecomment-7301190610",
+            "https://github.com/ndx-au/ThumbLib/issues/32#issuecomment-7301193652"
+          ],
           "blocking_evidence_links": [],
           "flags": []
         },
@@ -853,17 +860,23 @@
           ],
           "observed_state": "OPEN",
           "state_reason": null,
-          "updated_at": "2026-12-01T04:32:08Z",
-          "comment_count": 0,
+          "updated_at": "2026-12-01T08:10:09Z",
+          "comment_count": 9,
           "evidence_links": [],
-          "blocking_evidence_links": [],
+          "blocking_evidence_links": [
+            "https://github.com/ndx-au/ThumbLib/issues/33#issuecomment-7301392192",
+            "https://github.com/ndx-au/ThumbLib/issues/33#issuecomment-7302459156",
+            "https://github.com/ndx-au/ThumbLib/issues/33#issuecomment-7304927995",
+            "https://github.com/ndx-au/ThumbLib/issues/33#issuecomment-7304959890",
+            "https://github.com/ndx-au/ThumbLib/issues/33#issuecomment-7304963147"
+          ],
           "flags": []
         },
         {
           "slice_id": "P05-S04",
           "issue_number": 35,
           "issue_url": "https://github.com/ndx-au/ThumbLib/issues/35",
-          "title": "[P05-S04] Verify cross-OS sidecar portability round-trip (Linux \u2194 macOS \u2194 Windows)",
+          "title": "[P05-S04] Verify cross-OS sidecar portability round-trip (Linux ↔ macOS ↔ Windows)",
           "dependencies": [
             "P05-S03"
           ],
@@ -872,10 +885,13 @@
           ],
           "observed_state": "OPEN",
           "state_reason": null,
-          "updated_at": "2026-12-01T04:32:26Z",
-          "comment_count": 0,
+          "updated_at": "2026-12-01T05:33:46Z",
+          "comment_count": 3,
           "evidence_links": [],
-          "blocking_evidence_links": [],
+          "blocking_evidence_links": [
+            "https://github.com/ndx-au/ThumbLib/issues/35#issuecomment-7301427937",
+            "https://github.com/ndx-au/ThumbLib/issues/35#issuecomment-7301900384"
+          ],
           "flags": []
         },
         {
@@ -895,10 +911,12 @@
           ],
           "observed_state": "OPEN",
           "state_reason": null,
-          "updated_at": "2026-12-01T04:32:46Z",
-          "comment_count": 0,
+          "updated_at": "2026-12-01T05:33:55Z",
+          "comment_count": 1,
           "evidence_links": [],
-          "blocking_evidence_links": [],
+          "blocking_evidence_links": [
+            "https://github.com/ndx-au/ThumbLib/issues/36#issuecomment-7301903169"
+          ],
           "flags": []
         },
         {
@@ -926,7 +944,28 @@
         }
       ],
       "phase_exit_evidence_links": [],
-      "predecessor_caveat": "P00, P01, P03, and P04 are 100% PHASE_CLEAN (complete: true). P02 code slices (#14-#18) are closed and verified (0 actionable defects) + P02-S06 (#19) 10,000-asset automated benchmark passes; M1/P02 remains PARTIAL (#19, #20 open, phase-fix-P02.md F01) solely for external interactive Wayland/X11 desktop session qualification. P05 composed with this unmet M1 interactive qualification caveat recorded; do not invent fake P02/M1 completion."
+      "predecessor_caveat": "P00, P01, P03, and P04 are 100% PHASE_CLEAN (complete: true). P02 code slices (#14-#18) are closed and verified (0 actionable defects) + P02-S06 (#19) 10,000-asset automated benchmark passes; M1/P02 remains PARTIAL (#19, #20 open, phase-fix-P02.md F01) solely for external interactive Wayland/X11 desktop session qualification. P05 composed with this unmet M1 interactive qualification caveat recorded; do not invent fake P02/M1 completion.",
+      "scope_status": "deferred_by_linux_pilot_pivot"
+    },
+    {
+      "phase_id": "P06",
+      "milestone_id": "M4",
+      "title": "Reliable Sidecar Recovery and Local Automation",
+      "status": "unplanned",
+      "complete": false,
+      "required_slices": [],
+      "slices": [],
+      "phase_exit_evidence_links": []
+    },
+    {
+      "phase_id": "P07",
+      "milestone_id": "M4",
+      "title": "Linux Thumbnail Variant Pilot",
+      "status": "unplanned",
+      "complete": false,
+      "required_slices": [],
+      "slices": [],
+      "phase_exit_evidence_links": []
     }
   ]
 }

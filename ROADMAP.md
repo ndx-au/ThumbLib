@@ -1,10 +1,17 @@
 # Roadmap
 
 **Authoritative PRD:** [PRD.md](PRD.md) (Version 1.0 Draft — ThumbLib `tl`)  
-**Plan revision:** `2026-12-01` (`M0` (`P00`, `P01`) complete; `P02` code slices `#14`–`#18` & automated benchmark verified, `PARTIAL` solely for external Wayland/X11 `F01`; `P03` complete (`PHASE_CLEAN`); `P04` complete (`PHASE_CLEAN`, Pass 2); `P05` workslices composed `#32`–`#37`)  
+**Plan revision:** `2026-12-02` (Linux-first creator pilot, following the [overhaul audit](docs/overhaul-audit.md))
+
 **Destination repository:** `ndx-au/ThumbLib` (default branch `main`)
 
 Keep live execution state, test transcripts, known-bad control results, and phase-exit evidence on the mapped GitHub issues. Derived reconciliation state is tracked in [ROADMAP.state.json](ROADMAP.state.json).
+
+## Current release scope
+
+The active release path is `P06` (reliable in-place metadata and local automation) → `P07` (Linux creator pilot). The original roadmap is recorded at the signed [pre-pivot tag](https://github.com/ndx-au/ThumbLib/tree/pre-pivot-2026-12-02). Preserve earlier phase IDs, issue mappings, and evidence. `P05` remains an incomplete, deferred cross-platform GA plan. Its open issues stay visible for reconsideration after the pilot. Linux desktop qualification on [#19](https://github.com/ndx-au/ThumbLib/issues/19) and independent review on [#20](https://github.com/ndx-au/ThumbLib/issues/20) remain applicable and feed the pilot.
+
+Use the existing engine and CLI/MCP contracts as the base. Broad asset-manager parity, native macOS and Windows packaging, live test execution, channel authentication, and cloud sync are outside the Linux pilot. YouTube Studio owns the live experiment. ThumbLib prepares the candidates and retains their local history.
 
 ## Hierarchy & Phase Map
 
@@ -13,7 +20,8 @@ Keep live execution state, test transcripts, known-bad control results, and phas
 | **M0** | Headless Core & CLI Alpha (Linux) | `P00`, `P01` | §1–§3, §6.1–§6.2 (core CLI), §7, §9 (storage/query/safety), §10 Phase 1 |
 | **M1** | Desktop Studio Beta (Linux) | `P02`, `P03` | §3.3–§3.5 (live watcher, conflict UI, cache), §4 (excl. §4.5 `Y` overlay), §5, §6.2 (`op`, `gui`), §9 (UI perf/safety), §10 Phases 2–3 |
 | **M2** | Agent-Ready Daemon & MCP Release | `P04` | §6.1–§6.4 (daemon, REST/SSE, `rmcp` MCP, companion skill), §9 (security), §10 Phase 4 |
-| **M3** | Cross-Platform v1.0 GA Release | `P05` | §3.2 (cross-OS portability), §4.5 (`Y` YouTube overlay), §4.1/§8 (keymap UI, Linux/macOS/Windows packaging), §9–§10 Phase 5 |
+| **M3** | Cross-Platform v1.0 GA Release (deferred) | `P05` | §3.2 (cross-OS portability), §4.5 (`Y` YouTube overlay), §4.1/§8 (keymap UI, Linux/macOS/Windows packaging), §9–§10 Phase 5 |
+| **M4** | Linux creator pilot | `P06`, `P07` | PRD §3, §4.4–§4.6, §5, §6 and §9, plus the recovery and creator workflow findings in the [audit](docs/overhaul-audit.md) |
 
 ---
 
@@ -62,6 +70,8 @@ Keep live execution state, test transcripts, known-bad control results, and phas
 
 ### M3 — Cross-Platform v1.0 GA Release
 
+**Status:** Deferred at the 2026-12-02 pivot. Reconsider the release scope after the Linux pilot and its adoption evidence. The following criteria preserve the original GA contract.
+
 - **User outcome:** Creators on Linux, macOS (Universal arm64 + x86_64), and Windows can install native ThumbLib packages, customize keybindings in Preferences, toggle the YouTube safe-zone & downscale preview overlay in the lightbox, and zip/move sidecar-backed folders across operating systems without path breakage.
 - **Contributing phases:** `P05`.
 - **Dependencies:** `M2` complete (`P04`).
@@ -76,6 +86,13 @@ Keep live execution state, test transcripts, known-bad control results, and phas
   - **Windows (x86_64):** `.msi` / portable `.zip`, `%APPDATA%\ThumbLib\`, Named Pipe / loopback daemon, forward-slash sidecars vs native backslash clipboard copy.
   - **Linux packaging:** `.tar.gz`, AppImage, and `.deb` clean-install smoke tests (Arch AUR and Flatpak tracked explicitly as optional/post-1.0 packaging extensions per PRD §8 unless promoted in `P05` entry).
   - Evidence for all external qualifications is recorded on the owning `P05` workslice issues.
+
+### M4 — Linux creator pilot
+
+- **User outcome:** A creator imports an existing project folder, compares two or three variants at the same crop and scale, exports an upload-ready set, and records the result from YouTube Studio. The folder carries the source-to-variant-to-export history through a move or database rebuild.
+- **Contributing phases:** `P06` and `P07`. Their implementation uses existing engine and transport contracts. Live Wayland and X11 qualification from `P02` applies at release.
+- **Release criteria:** `P06` passes recovery, dependency and local-service gates. `P07` passes the candidate workflow and clean-machine Linux package gates. A creator completes one real project with ThumbLib and with digiKam plus Studio on equivalent starting material. Record time, manual handoffs and whether the exact source and export can be recovered in each workflow. Use those observations to decide whether to invest in broader delivery.
+- **External qualification:** Native Wayland/X11 sessions, a clean supported Linux host, an actual creator project, and a creator with access to YouTube Studio testing. Automated fixtures can complete before these qualifications are available.
 
 ---
 
@@ -225,6 +242,8 @@ Keep live execution state, test transcripts, known-bad control results, and phas
 
 ### P05 — Cross-Platform Qualification, Polish & Release Packaging
 
+**Execution status:** Deferred by the Linux-first pivot. Preserve the existing workslices and their observed states. The Windows lifecycle stall, native macOS/Windows packaging, and cross-OS release evidence remain on the mapped issues. Linux clean-machine packaging and the relevant recovery regressions enter `P06`/`P07` without inheriting the original three-OS GA gate. The original scope follows.
+
 - **Milestone and entry conditions:**
   - **Parent milestone:** `M3 — Cross-Platform v1.0 GA Release`.
   - **Predecessor gates:** `M2` (`P04`) closed as completed with evidence.
@@ -249,3 +268,28 @@ Keep live execution state, test transcripts, known-bad control results, and phas
   | `P05-S04` | [#35 — Verify cross-OS sidecar portability round-trip (Linux ↔ macOS ↔ Windows)](https://github.com/ndx-au/ThumbLib/issues/35) | `P05-S03` ([#33](https://github.com/ndx-au/ThumbLib/issues/33)) | Exit Gate 3 (cross-OS zip round-trip + backslash/absolute-path rejection control) |
   | `P05-S05` | [#36 — Build native Linux/macOS/Windows release packages, clean-machine smoke tests & finalize docs (ADR-0007)](https://github.com/ndx-au/ThumbLib/issues/36) | `P05-S01` ([#34](https://github.com/ndx-au/ThumbLib/issues/34)), `P05-S02` ([#32](https://github.com/ndx-au/ThumbLib/issues/32)), `P05-S03` ([#33](https://github.com/ndx-au/ThumbLib/issues/33)), `P05-S04` ([#35](https://github.com/ndx-au/ThumbLib/issues/35)) | Exit Gate 4 (`ADR-0007`; Linux/macOS/Windows native packages + clean-machine smokes + final docs) & `M3` external packaging qualifications |
   | `P05-S06` | [#37 — Run P05 integrated phase-exit verification and independent gate review](https://github.com/ndx-au/ThumbLib/issues/37) | `P05-S01` ([#34](https://github.com/ndx-au/ThumbLib/issues/34)), `P05-S02` ([#32](https://github.com/ndx-au/ThumbLib/issues/32)), `P05-S03` ([#33](https://github.com/ndx-au/ThumbLib/issues/33)), `P05-S04` ([#35](https://github.com/ndx-au/ThumbLib/issues/35)), `P05-S05` ([#36](https://github.com/ndx-au/ThumbLib/issues/36)) | Integrated `P05` Phase-Exit Gate (independent reproduction of Gates 1–4 & `M3` release criteria; record `M1`/`P02` `F01` caveat status) |
+
+
+### P06 — Reliable Sidecar Recovery and Local Automation
+
+- **Milestone and entry:** `M4`. Existing `P00`/`P01` sidecar, storage and CLI contracts and `P04` local service contracts are implemented. The [audit](docs/overhaul-audit.md#required-fixes-prioritized) supplies a four-image collision reproduction, an MCP stall, and a bundled SQLite advisory. Linux work can proceed while native desktop and Windows qualification remain open.
+- **Outcome and scope:** Preserve existing stack identity under collisions, recover from interrupted metadata mutations, enforce preview read limits, patch bundled SQLite, and keep active-daemon mutations and MCP requests reliable. Cover affected Linux CLI, GUI bridge and daemon entry points. Dig into the Windows lifecycle only when a shared transport fix has independent Linux value. Supported-platform behavior and sidecar compatibility remain engineering constraints.
+- **Integrated exit gates:**
+  1. **Complete metadata recovery.** A four-image fixture exercises duplicate normalized stack destinations and rejection before data or index changes. Fault injection interrupts the second cross-folder member write and an ordinary note or field write. Retry and sidecar rebuild recover the expected asset/stack IDs, ordering, tags, fields, notes and rendition roles. The unwritten or collided operation must fail clearly. Known-bad controls use a fixture that overwrites the first stack or omits a committed member and make the same parity check fail.
+  2. **Bounded local service and one writer.** Linux starts, authenticates to and stops the daemon within explicit per-operation deadlines. Concurrent CLI/MCP mutations and watcher events produce the expected durable state. Both stdio and loopback MCP cover the normal request paths and report transport errors. Known-bad controls include an unresponsive loopback peer and a deliberately rejected concurrent mutation. Confirm that timeouts and failed mutations cannot count as success and teardown cleans up child state.
+  3. **Read and dependency budgets.** Preview reads reject oversized sources and treat oversized cache artifacts as misses before unbounded allocation. Lockfile checks flag affected bundled SQLite versions, with WAL and shadow backup/recovery passing on a supported Linux host. Known-bad controls exercise an oversized artifact and the pre-pivot lockfile through the same verifier.
+  4. **Independent exit review.** A reviewer reruns the above and the locked Rust 1.95 workspace format, Clippy and test gates, including the previously stalled MCP integration. Record commands, tested revision, control results and host details.
+- **External qualification:** GitHub-hosted Linux CI. Native Windows diagnostics remain assigned to [#33](https://github.com/ndx-au/ThumbLib/issues/33).
+- **Workslice mappings:** Compose at phase entry.
+
+### P07 — Linux Thumbnail Variant Pilot
+
+- **Milestone and entry:** `M4`. Start design and isolated workflow fixtures using the existing engine and stack contracts. Depend on the applicable `P06` durability gates before storing real pilot metadata. Existing `P02` desktop evidence remains a release requirement.
+- **Outcome and scope:** Deliver one desktop creator journey with CLI-accessible output. Import a folder of source files and exports, compare two or three stack variants at matched crop and scale, apply current YouTube JPEG/PNG profiles, export an ordered bundle with a relative-path manifest, and record the optional video ID, selected variant and observed result. Keep the 2 MB compact profile available. Standard metadata export should leave original XMP intact. Use a functional UI contract and existing design assets where available.
+- **Integrated exit gates:**
+  1. **Compare and prepare.** Through the normal desktop entry point, a fixture with three distinct variants and at least two rendition formats can be compared at the same crop and scale. Export verifies candidate order, format, dimensions, configured byte limits and the source-to-output mapping. Known-bad controls include a below-720p candidate and a duplicate export destination. The workflow surfaces the experiment downscale risk and keeps unrelated files intact.
+  2. **Retain the result.** Enter a manual outcome and move a copy of the project to a fresh root. Rebuild preserves all three variant identities, the chosen export, and the result. A fixture with a broken or absolute manifest reference must produce actionable validation output.
+  3. **Package and qualify Linux.** Build the pilot package from a locked revision, document its supported runtime and distribution terms, then launch the GUI, CLI, daemon and MCP on a clean Linux machine. Verify Wayland and X11 behavior using [#19](https://github.com/ndx-au/ThumbLib/issues/19) evidence, and record the independent [#20](https://github.com/ndx-au/ThumbLib/issues/20) review. An intentionally unwritable config root must fail visibly without creating files elsewhere.
+  4. **Independent pilot review.** Reproduce Gates 1–3 with known-bad controls. Compare the workflow against digiKam plus YouTube Studio on equivalent inputs. Record a creator trial with actual assets and at least one live Studio test or an explicitly outstanding external result. Passage requires the real creator trial, clean host and native desktop evidence.
+- **External qualification:** Creator and channel access, Linux Wayland/X11 sessions and a supported clean Linux host. [Audit ecosystem comparison](docs/overhaul-audit.md#viability--external-ecosystem-research)
+- **Workslice mappings:** Compose at phase entry.

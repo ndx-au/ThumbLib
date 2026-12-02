@@ -2,7 +2,7 @@
 
 **Local-first, cross-platform visual asset manager, thumbnail studio, and agent-ready library daemon written in pure Rust.**
 
-> **Project status:** Implementation through `P05` (M3 cross-platform GA). See [ROADMAP.md](ROADMAP.md), [docs/packaging.md](docs/packaging.md), and [ADR-0007](docs/decisions/0007-release-packaging-matrix.md) for the release packaging matrix. Linux `.tar.gz` / `.deb` scripts are in-tree; macOS/Windows installers are external packaging qualifications.
+> **Project status:** Pre-release. The active roadmap prioritizes a Linux pilot for comparing and exporting thumbnail variants. Native macOS and Windows release qualification is deferred. See the [roadmap](ROADMAP.md), [audit](docs/overhaul-audit.md), and [packaging notes](docs/packaging.md).
 
 ThumbLib solves thumbnail file sprawl for content creators working across AI-assisted, traditional, and hybrid creative pipelines. Instead of trapping files in an opaque vault or embedding black-box AI generation into the GUI, ThumbLib serves as the **structural backbone**: it organizes thumbnails directly on your real filesystem, tracks multi-format renditions and YouTube A/B/C split-test stacks, keeps dual-redundant metadata (portable JSON sidecars + fast SQLite FTS5), handles fast previewing and lightweight image transforms, delegates heavy editing to external tools (defaulting to [PhotoCraft](https://github.com/storytold/photocraft)), and exposes a token-efficient CLI, MCP server, and loopback HTTP/SSE daemon for external AI agents.
 
@@ -35,7 +35,7 @@ ThumbLib solves thumbnail file sprawl for content creators working across AI-ass
 ### Headless CLI, Daemon & MCP (`tl`, `tl daemon`, `tl mcp`)
 - **CLI (`tl`):** `roots`, `import`, `sync`, `query`, `info`, `tag`, `field`, `note`, `stack`, `op`, `db`, `daemon`, `mcp`, `gui`—with `--json` and `--fields` projection.
 - **MCP Server (`tl mcp` via `rmcp`):** Exposes 8 token-optimized tools (`library_overview`, `search_assets`, `get_asset_bundle`, `get_visual_preview`, `mutate_metadata`, `manage_stack`, `register_generated_asset`, `transform_image`) over `stdio` or Streamable HTTP, plus a companion Agent Skill (`SKILL.md`).
-- **Loopback Service API (`tl daemon`):** Loopback-only (`127.0.0.1:47821` / Unix socket / Named Pipe) authenticated REST API + `/v1/events` SSE stream synchronizing GUI, CLI, watcher, and agents without SQLite lock contention.
+- **Loopback Service API (`tl daemon`):** Loopback TCP (`127.0.0.1:47821`) with optional Unix socket support authenticated REST API + `/v1/events` SSE stream synchronizing GUI, CLI, watcher, and agents without SQLite lock contention.
 
 ---
 
@@ -84,7 +84,7 @@ Full packaging notes, security boundary, and platform paths: [docs/packaging.md]
 | Document | Purpose |
 | --- | --- |
 | [PRD.md](PRD.md) | Authoritative Product Requirements Document (product intent, domain model, sidecar schemas, GUI/CLI/MCP/API contracts, NFRs) |
-| [ROADMAP.md](ROADMAP.md) | Delivery plan organized into Milestones (`M0`–`M3`), Phases (`P00`–`P05`), exit gates, and workslice mappings |
+| [ROADMAP.md](ROADMAP.md) | Delivery plan organized into Milestones (`M0`–`M4`), Phases (`P00`–`P07`), exit gates, and workslice mappings |
 | [docs/packaging.md](docs/packaging.md) | Install paths, security boundary, Linux packaging script, smoke recipe |
 | [AGENTS.md](AGENTS.md) | Complete delivery workflow, ThumbLib engineering standards, verification/known-bad control rules, commit signing, and CI runner policy |
 | [GitHub Issues](https://github.com/ndx-au/ThumbLib/issues) | Live execution state and acceptance evidence per workslice ([workslice template](.github/ISSUE_TEMPLATE/workslice.md)) |

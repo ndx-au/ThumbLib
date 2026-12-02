@@ -2,7 +2,7 @@
 
 **Version:** 1.0 (Draft)
 
-**Target Platforms:** Linux (primary development), macOS, Windows
+**Target Platforms:** Linux creator pilot. macOS and Windows remain future release candidates.
 
 **Core Stack:** Rust (Edition 2024), `egui`/`eframe` (`wgpu`), SQLite, `storytold/craft-libs`, `rmcp` (Model Context Protocol)
 
@@ -10,6 +10,8 @@
 ---
 
 ## 1. Product Vision & Scope
+
+**Current delivery scope (2026-12-02).** The Linux pilot prepares thumbnail test variants in place, preserves the relationship between source and export, and records the result reported by YouTube Studio. The [roadmap](ROADMAP.md) defines the pilot gates and preserves the original cross-platform plan. The platform sections below document the longer-term design.
 
 ThumbLib (`tl`) is a local-first, cross-platform visual asset manager, thumbnail studio, and agent-ready library daemon written in pure Rust. It solves thumbnail file sprawl for content creators working across AI-assisted, traditional, and hybrid creative pipelines.
 
