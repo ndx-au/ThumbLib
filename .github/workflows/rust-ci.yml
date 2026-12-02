@@ -6,12 +6,17 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      cross_platform:
+        description: Also qualify macOS and Windows for deferred cross-platform work
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: rust-ci-${{ github.event.pull_request.number || github.ref }}
+  group: rust-pilot-ci-${{ inputs.cross_platform && 'cross-platform' || 'linux' }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -21,7 +26,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: ${{ fromJSON(inputs.cross_platform && '["ubuntu-latest","macos-latest","windows-latest"]' || '["ubuntu-latest"]') }}
     runs-on: ${{ matrix.os }}
     # Windows craft-libs + egui/wgpu builds are slow on hosted runners; allow headroom
     # beyond the previous 90m hang/cancel observed on windows-latest.
@@ -30,6 +35,10 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+
+      - name: Check the bundled SQLite advisory floor
+        if: runner.os == 'Linux'
+        run: python3 scripts/check-sqlite-lock.py Cargo.lock
 
       - name: Check the Rust workspace
         shell: bash

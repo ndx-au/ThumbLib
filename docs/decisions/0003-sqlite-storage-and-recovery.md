@@ -6,10 +6,15 @@ Workslice: [P01-S01](https://github.com/ndx-au/ThumbLib/issues/8)
 
 ## Decision
 
-ThumbLib uses `rusqlite` (`0.37`) with the `bundled` and `backup` features in `tl-core`.
+ThumbLib uses `rusqlite` with the `bundled` and `backup` features in `tl-core`.
 Bundling SQLite eliminates host `libsqlite3` version skew across Linux, macOS, and Windows,
 guarantees FTS5 availability, and enables SQLite's C Online Backup API (`sqlite3_backup_init`)
 while keeping `#![forbid(unsafe_code)]` across every ThumbLib crate.
+
+P06 requires `libsqlite3-sys` 0.39.0 or later for the bundled fix in SQLite 3.54.0.
+Linux CI checks the lockfile, and the storage integration test verifies the SQLite
+version reported at runtime. This upgrade retains schema version 1.
+[RUSTSEC-2026-0459](https://rustsec.org/advisories/RUSTSEC-2026-0459.html)
 
 ## Connection pragmas and schema
 

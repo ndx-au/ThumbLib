@@ -40,7 +40,7 @@ ureq = { version = "3", default-features = false, features = ["rustls", "json"] 
 eframe = { version = "0.37", default-features = false, features = ["default_fonts", "wayland", "wgpu", "x11"] }
 egui = { version = "0.37", default-features = false }
 egui_ltreeview = "=0.10.0"
-rusqlite = { version = "0.37", features = ["bundled", "backup"] }
+rusqlite = { version = "0.41", features = ["bundled", "backup"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 schemars = "1"

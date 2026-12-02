@@ -48,6 +48,15 @@ fn schema_pragmas_and_crud_round_trip_with_fts5() {
     fs::create_dir_all(root_dir.join("youtube/ep42")).expect("create root");
 
     let mut db = LibraryDb::open(&paths).expect("open db");
+    let sqlite_version: String = db
+        .connection()
+        .query_row("SELECT sqlite_version()", [], |row| row.get(0))
+        .expect("read bundled SQLite runtime version");
+    eprintln!("Bundled SQLite runtime version: {sqlite_version}");
+    assert!(
+        rusqlite::version_number() >= 3_054_000,
+        "bundled SQLite {sqlite_version} precedes the RUSTSEC-2026-0459 fix"
+    );
     let pragmas = db.pragmas().expect("read pragmas");
     assert_eq!(pragmas.journal_mode, "wal");
     assert_eq!(pragmas.synchronous, 1);
